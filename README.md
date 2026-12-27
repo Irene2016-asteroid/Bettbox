@@ -1,3 +1,8 @@
+> **⚠️ 这是 Bettbox 的个人 fork（Bettbox Tsubasa），非官方版。**
+> 在 mihomo 内核新增 tsubasa 协议原生出站（`type: tsubasa`），节点可进代理组、吃规则与故障转移。
+> **仅供个人非商业试用，禁止商用售卖**（tsubasa 部分为 PolyForm Noncommercial，见 [NOTICE.md](NOTICE.md)）。
+> 用法与配置模板见 [docs/tsubasa.md](docs/tsubasa.md)。Android arm64 包名 `com.nep.bettbox.tsubasa`，与官方版可共存。
+
 <div align="center">
 
 <h1>Bettbox</h1>

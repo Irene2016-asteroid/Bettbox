@@ -1,0 +1,44 @@
+# Bettbox Tsubasa 通用配置模板（把 server/password 换成你自己的服务端）
+# password 若来自 tsubasa:// 链接：密码就是链接里 @ 前面那一整串，末尾字符别漏，
+# 填错或漏填延迟测试直接 timeout。仅供个人非商业试用。
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+    - https://1.1.1.1/dns-query#HK
+
+proxies:
+  - name: HK
+    type: tsubasa
+    server: YOUR_SERVER_IP_OR_DOMAIN
+    port: 15300
+    password: "YOUR_PASSWORD"
+    udp: true
+    transport: udp
+    obfs: tls
+    fec: true
+    harq: true
+    streams: true
+    paths: 4
+
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [HK, DIRECT]
+  - name: AUTO
+    type: url-test
+    proxies: [HK]
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    timeout: 10000
+
+rules:
+  - GEOIP,CN,DIRECT
+  - MATCH,PROXY

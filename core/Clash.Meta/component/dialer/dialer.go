@@ -219,6 +219,47 @@ func ICMPControl(destination netip.Addr) func(network, address string, conn sysc
 	}
 }
 
+// SocketControlFor returns the socket control for an outbound that opens its
+// own wire sockets (e.g. tsubasa relay) instead of dialing through DialContext.
+// Semantics match dialContext: when DefaultSocketHook is installed (Android
+// VpnService.protect) it wins and interfaceName/routingMark are ignored;
+// otherwise the per-proxy interface/routing-mark apply, falling back to the
+// global defaults.
+func SocketControlFor(interfaceName string, routingMark int, destination netip.Addr) SocketControl {
+	return func(network, address string, conn syscall.RawConn) error {
+		if DefaultSocketHook != nil {
+			return DefaultSocketHook(network, address, conn)
+		}
+		dialer := &net.Dialer{}
+		if interfaceName == "" {
+			interfaceName = DefaultInterface.Load()
+		}
+		if interfaceName == "" {
+			if finder := DefaultInterfaceFinder.Load(); finder != nil {
+				interfaceName = finder.FindInterfaceName(destination)
+			}
+		}
+		if interfaceName != "" {
+			if err := bindIfaceToDialer(interfaceName, dialer, network, destination); err != nil {
+				return err
+			}
+		}
+		if routingMark == 0 {
+			routingMark = int(DefaultRoutingMark.Load())
+		}
+		if routingMark != 0 {
+			bindMarkToDialer(routingMark, dialer, network, destination)
+		}
+		if dialer.ControlContext != nil {
+			return dialer.ControlContext(context.TODO(), network, address, conn)
+		}
+		if dialer.Control != nil {
+			return dialer.Control(network, address, conn)
+		}
+		return nil
+	}
+}
+
 type dialFunc func(ctx context.Context, network string, ips []netip.Addr, port string, opt option) (net.Conn, error)
 
 func dualStackDialContext(ctx context.Context, dialFn dialFunc, network string, ips []netip.Addr, port string, opt option) (net.Conn, error) {

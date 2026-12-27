@@ -13,11 +13,13 @@ package outbound
 import (
 	"context"
 	"fmt"
+	"io"
+	stdlog "log"
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/AFK-in-RL/tsubasa/crypto"
@@ -27,8 +29,6 @@ import (
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
-	stdlog "log"
-	"os"
 )
 
 type Tsubasa struct {
@@ -50,18 +50,60 @@ type TsubasaOption struct {
 	// Transport: "" / "udp" (default). "faketcp"/"auto" are rejected for
 	// now: fake-TCP wire sockets do not pass through Config.Control, so on
 	// Android they would loop into the tunnel.
-	Transport  string `proxy:"transport,omitempty"`
-	Obfs       *bool  `proxy:"obfs,omitempty"`
-	ObfsPrefix string `proxy:"obfs-prefix,omitempty"`
-	Look       string `proxy:"look,omitempty"`
-	LookName   string `proxy:"look-name,omitempty"`
-	FEC        *bool  `proxy:"fec,omitempty"`
-	HARQ       *bool  `proxy:"harq,omitempty"`
-	Streams    *bool  `proxy:"streams,omitempty"`
-	Paths      int    `proxy:"paths,omitempty"`
-	MTU        int    `proxy:"mtu,omitempty"`
-	Window     string `proxy:"window,omitempty"`
-	Policy     string `proxy:"policy,omitempty"`
+	Transport string `proxy:"transport,omitempty"`
+	// Obfs accepts both bejiba-style strings ("tls"/"none"/"plain") and booleans.
+	Obfs       tsubasaObfs `proxy:"obfs,omitempty"`
+	ObfsPrefix string      `proxy:"obfs-prefix,omitempty"`
+	Look       string      `proxy:"look,omitempty"`
+	LookName   string      `proxy:"look-name,omitempty"`
+	FEC        *bool       `proxy:"fec,omitempty"`
+	HARQ       *bool       `proxy:"harq,omitempty"`
+	Streams    *bool       `proxy:"streams,omitempty"`
+	Paths      int         `proxy:"paths,omitempty"`
+	MTU        int         `proxy:"mtu,omitempty"`
+	Window     string      `proxy:"window,omitempty"`
+	Policy     string      `proxy:"policy,omitempty"`
+	// Log forwards the relay client's internal log into mihomo's debug log.
+	// Default off: session up/down still goes through mihomo info log.
+	Log *bool `proxy:"log,omitempty"`
+}
+
+// tsubasaObfs is the flexible obfs option: true/false, or "tls" (obfs on with
+// TLS-record prefix), "none"/"plain" (obfs on, random prefix), "off".
+type tsubasaObfs struct {
+	Set     bool
+	Enabled bool
+	Prefix  string
+}
+
+func (o *tsubasaObfs) UnmarshalText(text []byte) error {
+	v := strings.ToLower(strings.TrimSpace(string(text)))
+	o.Set = true
+	switch v {
+	case "", "false", "off", "no", "0":
+		o.Enabled = false
+	case "true", "on", "yes", "1":
+		o.Enabled = true
+	case "tls":
+		o.Enabled, o.Prefix = true, "tls"
+	case "none", "plain", "random":
+		o.Enabled, o.Prefix = true, "none"
+	default:
+		return fmt.Errorf("obfs 取值 %q 不合法，可用 true/false/tls/none", v)
+	}
+	return nil
+}
+
+// relayLogWriter forwards relay log lines into mihomo's debug log.
+type relayLogWriter struct{ name string }
+
+func (w relayLogWriter) Write(p []byte) (int, error) {
+	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+		if line != "" {
+			log.Debugln("[Tsubasa] %s relay: %s", w.name, line)
+		}
+	}
+	return len(p), nil
 }
 
 func boolOr(p *bool, def bool) bool {
@@ -105,6 +147,22 @@ func (n *noopPacketIO) WakeRead() {
 	}
 }
 
+func obfsPrefix(opt *TsubasaOption) string {
+	if opt.ObfsPrefix != "" {
+		return opt.ObfsPrefix
+	}
+	return opt.Obfs.Prefix
+}
+
+func relayLogger(opt *TsubasaOption) *stdlog.Logger {
+	if boolOr(opt.Log, false) {
+		return stdlog.New(relayLogWriter{name: opt.Name}, "", 0)
+	}
+	// Non-nil discard logger: also silences relay's operator notices, which
+	// would otherwise go to the standard logger and bypass mihomo log-level.
+	return stdlog.New(io.Discard, "", 0)
+}
+
 func (t *Tsubasa) startLocked(ctx context.Context) (*relay.Client, error) {
 	if t.client != nil {
 		return t.client, nil
@@ -115,7 +173,7 @@ func (t *Tsubasa) startLocked(ctx context.Context) (*relay.Client, error) {
 	if err != nil {
 		serverIP, err = resolveIPWithResolver(ctx, opt.Server, t.prefer, resolver.ProxyServerHostResolver)
 		if err != nil {
-			return nil, fmt.Errorf("tsubasa %s: resolve server: %w", opt.Name, err)
+			return nil, fmt.Errorf("tsubasa %s: 解析服务器地址失败: %w", opt.Name, err)
 		}
 	}
 	server := &net.UDPAddr{IP: serverIP.AsSlice(), Port: opt.Port}
@@ -130,7 +188,7 @@ func (t *Tsubasa) startLocked(ctx context.Context) (*relay.Client, error) {
 	}
 	win, err := relay.ParseWindowIPTotal(winStr)
 	if err != nil {
-		return nil, fmt.Errorf("tsubasa %s: window: %w", opt.Name, err)
+		return nil, fmt.Errorf("tsubasa %s: window 参数不合法: %w", opt.Name, err)
 	}
 	polStr := opt.Policy
 	if polStr == "" {
@@ -138,7 +196,7 @@ func (t *Tsubasa) startLocked(ctx context.Context) (*relay.Client, error) {
 	}
 	pol, err := relay.ParsePolicy(polStr)
 	if err != nil {
-		return nil, fmt.Errorf("tsubasa %s: policy: %w", opt.Name, err)
+		return nil, fmt.Errorf("tsubasa %s: policy 参数不合法: %w", opt.Name, err)
 	}
 	mtu := opt.MTU
 	if mtu <= 0 {
@@ -151,24 +209,22 @@ func (t *Tsubasa) startLocked(ctx context.Context) (*relay.Client, error) {
 		Policy:     pol,
 		Calibrate:  true,
 		FEC:        relay.FECConfig{Enabled: boolOr(opt.FEC, true), HARQ: boolOr(opt.HARQ, true)},
-		Obfs:       boolOr(opt.Obfs, false),
-		ObfsPrefix: opt.ObfsPrefix,
+		Obfs:       opt.Obfs.Enabled,
+		ObfsPrefix: obfsPrefix(opt),
 		Look:       opt.Look,
 		LookName:   opt.LookName,
 		Transport:  "udp",
 		Paths:      paths,
-		Logger:     stdlog.New(os.Stderr, "[tsubasa-relay] ", stdlog.LstdFlags),
+		Logger:     relayLogger(opt),
 		OnSession: func(server string, streams bool) {
 			log.Infoln("[Tsubasa] %s session with %s streams=%v", opt.Name, server, streams)
 		},
 	}
-	// Android anti-loop: DefaultSocketHook is VpnService.protect on Android,
-	// nil on desktop. relay calls Control on every wire socket it opens.
-	if hook := dialer.DefaultSocketHook; hook != nil {
-		cfg.Control = func(network, address string, c syscall.RawConn) error {
-			return hook(network, address, c)
-		}
-	}
+	// Android anti-loop + interface/routing-mark: SocketControlFor gives
+	// VpnService.protect when the hook is installed (Android), otherwise the
+	// per-proxy interface-name/routing-mark. relay calls Control on every
+	// wire socket it opens.
+	cfg.Control = dialer.SocketControlFor(opt.Interface, opt.RoutingMark, serverIP)
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("tsubasa %s: %w", opt.Name, err)
 	}
@@ -195,7 +251,7 @@ func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("tsubasa %s: session not established within 20s (server unreachable or password/params mismatch)", t.option.Name)
+			return fmt.Errorf("tsubasa %s: 20 秒内未建立会话（服务器不可达，或密码/obfs/fec 参数与服务端不一致）", t.option.Name)
 		}
 		select {
 		case <-ctx.Done():
@@ -217,7 +273,7 @@ func (t *Tsubasa) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn
 	}
 	conn, err := client.OpenStream(metadata.RemoteAddress())
 	if err != nil {
-		return nil, fmt.Errorf("tsubasa %s: open stream to %s: %w", t.option.Name, metadata.RemoteAddress(), err)
+		return nil, fmt.Errorf("tsubasa %s: 打开到 %s 的流失败: %w", t.option.Name, metadata.RemoteAddress(), err)
 	}
 	return NewConn(conn, t), nil
 }
@@ -237,7 +293,7 @@ func (t *Tsubasa) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
 	}
 	flow, err := client.OpenUDP(metadata.RemoteAddress())
 	if err != nil {
-		return nil, fmt.Errorf("tsubasa %s: open udp to %s: %w", t.option.Name, metadata.RemoteAddress(), err)
+		return nil, fmt.Errorf("tsubasa %s: 打开到 %s 的 UDP 流失败: %w", t.option.Name, metadata.RemoteAddress(), err)
 	}
 	return NewPacketConn(&tsubasaPacketConn{flow: flow, remote: metadata.UDPAddr()}, t), nil
 }
@@ -280,19 +336,58 @@ func (t *Tsubasa) Close() error {
 }
 
 func NewTsubasa(option TsubasaOption) (*Tsubasa, error) {
-	if option.Server == "" || option.Port <= 0 || option.Port > 0xffff {
-		return nil, fmt.Errorf("tsubasa %s requires a valid server and port", option.Name)
+	name := option.Name
+	if option.Server == "" {
+		return nil, fmt.Errorf("tsubasa %s: 缺少 server", name)
+	}
+	if option.Port <= 0 || option.Port > 0xffff {
+		return nil, fmt.Errorf("tsubasa %s: port %d 不合法（1-65535）", name, option.Port)
 	}
 	if option.Password == "" {
-		return nil, fmt.Errorf("tsubasa %s requires a password", option.Name)
+		return nil, fmt.Errorf("tsubasa %s: 缺少 password", name)
 	}
-	switch option.Transport {
+	switch strings.ToLower(option.Transport) {
 	case "", "udp":
 	default:
-		return nil, fmt.Errorf("tsubasa %s: transport %q not supported yet (udp only; faketcp wire sockets bypass Android protect)", option.Name, option.Transport)
+		return nil, fmt.Errorf("tsubasa %s: transport %q 不支持（只支持 udp；faketcp 的套接字不走 Android protect，会回环进隧道）", name, option.Transport)
 	}
 	if option.Streams != nil && !*option.Streams {
-		return nil, fmt.Errorf("tsubasa %s: streams=false not supported (this outbound is streams-only, no TUN packet mode)", option.Name)
+		return nil, fmt.Errorf("tsubasa %s: streams=false 不支持（本出站是纯 streams 模式，没有 TUN 包转发）", name)
+	}
+	if option.Paths < 0 || option.Paths > 16 {
+		return nil, fmt.Errorf("tsubasa %s: paths %d 不合法（0=默认4，最大16）", name, option.Paths)
+	}
+	if option.MTU < 0 || option.MTU > 65535 {
+		return nil, fmt.Errorf("tsubasa %s: mtu %d 不合法（0=默认1452）", name, option.MTU)
+	}
+	switch option.ObfsPrefix {
+	case "", "none", "tls":
+	default:
+		return nil, fmt.Errorf("tsubasa %s: obfs-prefix %q 不合法，可用 none/tls", name, option.ObfsPrefix)
+	}
+	switch option.Look {
+	case "":
+		if option.LookName != "" {
+			return nil, fmt.Errorf("tsubasa %s: look-name 需要同时设置 look", name)
+		}
+	case "quic":
+		if option.Obfs.Enabled {
+			return nil, fmt.Errorf("tsubasa %s: look=quic 与 obfs 不能同时开，二选一", name)
+		}
+	case "tls":
+		return nil, fmt.Errorf("tsubasa %s: look=tls 只用于 faketcp，UDP 下请用 look=quic", name)
+	default:
+		return nil, fmt.Errorf("tsubasa %s: look %q 不合法，可用 quic", name, option.Look)
+	}
+	if option.Window != "" {
+		if _, err := relay.ParseWindowIPTotal(option.Window); err != nil {
+			return nil, fmt.Errorf("tsubasa %s: window 参数不合法: %w", name, err)
+		}
+	}
+	if option.Policy != "" {
+		if _, err := relay.ParsePolicy(option.Policy); err != nil {
+			return nil, fmt.Errorf("tsubasa %s: policy 参数不合法: %w", name, err)
+		}
 	}
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
 	return &Tsubasa{

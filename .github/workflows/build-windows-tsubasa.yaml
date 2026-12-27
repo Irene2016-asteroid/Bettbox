@@ -1,0 +1,57 @@
+name: build-windows-tsubasa
+on:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: git config --global core.longpaths true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+          flutter-version-file: '.fvmrc'
+      - name: Build Core
+        shell: bash
+        run: |
+          flutter pub get
+          dart run build_runner build
+          dart setup.dart windows --arch amd64 --out core-only
+      - name: Build Helper
+        shell: pwsh
+        run: |
+          $h=(Get-FileHash libclash/windows/BettboxCore.exe -Algorithm SHA256).Hash.ToLower()
+          dart setup.dart windows --arch amd64 --out helper --core-hash $h
+      - name: Build App
+        shell: pwsh
+        run: |
+          $h=(Get-FileHash libclash/windows/BettboxCore.exe -Algorithm SHA256).Hash.ToLower()
+          flutter build windows --release --dart-define=CORE_SHA256=$h --dart-define=APP_ENV=pre --dart-define=APP_ASSET_SUFFIX=windows-amd64-setup.exe
+      - name: Package
+        shell: bash
+        run: dart windows/packaging/exe/package_windows.dart --arch amd64 --env pre
+      - name: Zip portable
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Bettbox-windows-amd64-portable.zip
+          Get-ChildItem dist, *.zip | Select-Object Name,Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bettbox-windows-tsubasa
+          path: |
+            dist/*.exe
+            Bettbox-windows-amd64-portable.zip
+          if-no-files-found: error

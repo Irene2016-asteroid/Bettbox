@@ -9,7 +9,7 @@
 - **Bettbox**（appshubcc/Bettbox）与 **mihomo / Clash.Meta**（MetaCubeX/mihomo）：
   GNU General Public License v3.0，见仓库根目录 `LICENSE`。本 fork 的对应源码即本仓库
   `nep/tsubasa-outbound` 分支全部内容，满足 GPL-3.0 对应源码要求。
-- **tsubasa**（AFK-in-RL/tsubasa，v1.312.25）：
+- **tsubasa**（AFK-in-RL/tsubasa，v313.05 / Go module v1.313.5）：
   PolyForm Noncommercial License 1.0.0，全文见 `LICENSES/PolyForm-Noncommercial-1.0.0.txt`，
   原文链接 https://polyformproject.org/licenses/noncommercial/1.0.0 。
   Required Notice: Copyright 2026 AFK-in-RL (https://github.com/AFK-in-RL)
@@ -30,4 +30,5 @@ GPL-3.0 与 PolyForm Noncommercial 在严格意义上并不兼容：GPL 要求�
 dialer SocketControl 组合（Android VpnService.protect 透传）、Go 工具链升 1.27.5、
 Android 包名改 com.nep.bettbox.tsubasa、更新检查指向本 fork；
 v1.20.7-tsubasa.2 增加 tsubasa:// 分享链接导入（粘贴/订阅/深链，转换逻辑在
-core/Clash.Meta/common/convert/tsubasa.go 与 core/profile/subscription_links.go）。
+core/Clash.Meta/common/convert/tsubasa.go 与 core/profile/subscription_links.go）；
+v1.20.7-tsubasa.3 将 tsubasa 依赖升至 v313.05（与 310/312 服务端互通）。

@@ -1,7 +1,7 @@
 name: bett_box
 description: A multi-platform proxy client based on Mihomo, simple and easy to use, open-source and ad-free.
 publish_to: 'none'
-version: 1.20.7-tsubasa.2+2026122702
+version: 1.20.7-tsubasa.3+2026122703
 environment:
   sdk: '>=3.13.0 <4.0.0'
 

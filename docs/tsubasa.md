@@ -36,6 +36,8 @@ tsubasa://你的密码@server.example.com:15300?obfs=tls&ip=10.9.0.0/24#Tokyo
 - **深链唤起**：在浏览器/其它 App 点 `tsubasa://...` 链接会唤起本 App，确认后导入为节点
   （确认框只显示节点名与服务器，不显示带密码的完整链接）。
 
+tsubasa 内核版本：v313.05（Go module v1.313.5），与 310/312 世代服务端互通，旧服务端无需同步升级。
+
 参数说明：`obfs=tls` 开 TLS 前缀混淆，`obfs=none`/不写为关（链接语义，与 YAML 里
 `obfs: none` 表示开随机前缀不同，导入时已正确映射）；`look=quic&sni=站点名` 为 QUIC 伪装；
 `ip=` 是 TUN 模式的客户端地址，本客户端是 streams 模式无 TUN 接口，接受但忽略；
@@ -62,6 +64,8 @@ tsubasa://你的密码@server.example.com:15300?obfs=tls&ip=10.9.0.0/24#Tokyo
 | `fec` / `harq` | 前向纠错开关，与服务端一致 |
 | `streams` | 必须为 true |
 | `paths` | 多路径数，默认 4，与服务端端口数对应 |
+| `look` / `look-name` | QUIC 伪装；`look-name` 不要填 google/youtube/facebook 等易被部分网络拦截的域名 |
+| `obfs-prefix` | 不要填 `tls`（上游 v313 起应省略）；TLS 混淆用 `obfs: tls` 或链接参数 `obfs=tls` |
 | `log` | true 时 relay 日志进 mihomo debug 日志，默认关 |
 
 ## 已知限制

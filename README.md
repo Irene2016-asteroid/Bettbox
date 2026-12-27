@@ -34,18 +34,39 @@ Android arm64（包名 `com.nep.bettbox.tsubasa`，与官方版可共存，可�
 
 ## 一键安装 tsubasa 服务端
 
-节点需要一台自己的 Linux 服务器（Debian/Ubuntu，amd64/arm64）跑官方 `tsubasa-tun`。
-一行命令装好，自动生成随机密码、建 systemd 服务，最后输出 `tsubasa://` 链接，粘回 App 导入即可：
+节点需要一台自己的 Linux 服务器跑官方 `tsubasa-tun`（amd64/arm64）。
+支持 Debian/Ubuntu、RHEL/CentOS/Rocky/Alma、Fedora、Arch、Alpine、openSUSE，
+init 自动适配 systemd / OpenRC / sysvinit，防火墙自动放行 ufw / firewalld / iptables / nftables。
+一行命令装好，自动生成随机密码、建服务，最后输出 `tsubasa://` 链接，粘回 App 导入即可。
+无参数运行进交互（回车用默认）；带参数运行则按参数执行：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MechanicF/Bettbox/nep/tsubasa-outbound/scripts/install-tsubasa.sh | sudo bash
 ```
 
-- 可选参数：`--port 15300`（占用 PORT..PORT+3 四个 UDP 端口）、`--name 节点名`、`--host 域名或IP`
-- 升级：`bash install-tsubasa.sh --upgrade`（保留密码与配置）；卸载：`--uninstall`；换密码：`--force`
+| 参数 | 说明 |
+|---|---|
+| `--port 15300` / `--listen-port` | 起始监听端口，占用 PORT..PORT+3 四个 UDP 端口（默认 15300） |
+| `--public-port 25300` | NAT 对外端口，生成的链接写对外端口 |
+| `--paths 4` | 多路径数（默认 4）；`--single-port` 只用一个端口 |
+| `--name 节点名` | 链接里的节点名 |
+| `--host 域名或IP` | 对外地址，NAT/域名场景必填 |
+| `--password 自定义密码` | 不传则随机生成 |
+| `--upgrade` / `--uninstall` / `--force` | 升级保留密码配置 / 卸载 / 重新生成密码（旧链接失效） |
+| `--interactive` / `--yes` | 强制交互 / 跳过交互 |
+
+NAT 环境（云厂商 NAT 机、家宽端口转发）示例：本机监听 15300-15303，
+在 NAT 面板/路由器把对外 UDP 25300-25303 转发到本机 15300-15303，然后：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MechanicF/Bettbox/nep/tsubasa-outbound/scripts/install-tsubasa.sh | sudo bash -s -- --host 对外域名或公网IP --listen-port 15300 --public-port 25300 --name 我的节点
+```
+
+转发端口数不够时加 `--paths 1` 或 `--single-port` 只用一个端口（多路径收益打折）。
+脚本会检测公网/内网 IP 不一致并提示 NAT；云厂商安全组同样记得放行对应 UDP 端口段。
 - 重复运行幂等，不覆盖已有密码；密码只在本机生成并打印，不回传任何地方，无遥测
 - 二进制只从官方 [AFK-in-RL/tsubasa](https://github.com/AFK-in-RL/tsubasa) Release 下载并验 SHA256SUMS
-- 云厂商安全组记得放行 UDP 15300-15303；装了 qrencode 会顺带打印终端二维码
+- 装了 qrencode 会顺带打印终端二维码
 
 ## tsubasa 节点用法
 

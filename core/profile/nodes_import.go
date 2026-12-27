@@ -60,7 +60,7 @@ func (e *importError) Unwrap() error { return e.err }
 var (
 	invisibleChars   = strings.NewReplacer("\u200b", "", "\u2060", "", "\ufeff", "", "\u00a0", " ")
 	yamlKeyPrefix    = regexp.MustCompile(`^[A-Za-z][\w-]*\s*[:：]\s*`)
-	shareLinkStart   = regexp.MustCompile(`(?i)(?:vless|vmess|ssr?|trojan|tuic|anytls|mierus|(?:hysteria2?|hy2)(?:\+realm(?:\+http)?)?|socks5h?|socks|wireguard|wg|masque|naive\+(?:https|quic)|v2rayn|nekoray|nekobox|shadowrocket|clash|mihomo|sing-?box)://`)
+	shareLinkStart   = regexp.MustCompile(`(?i)(?:tsubasa|vless|vmess|ssr?|trojan|tuic|anytls|mierus|(?:hysteria2?|hy2)(?:\+realm(?:\+http)?)?|socks5h?|socks|wireguard|wg|masque|naive\+(?:https|quic)|v2rayn|nekoray|nekobox|shadowrocket|clash|mihomo|sing-?box)://`)
 	shareLinkGap     = regexp.MustCompile(`[ \t]+(` + shareLinkStart.String() + `)`)
 	tlsLinkSchemes   = []string{"vless", "vmess", "trojan", "tuic", "hysteria2", "hy2", "anytls"}
 	importReasonRank = map[string]int{
@@ -334,7 +334,7 @@ func supportedShareScheme(scheme string) bool {
 	switch scheme {
 	case "hysteria", "hysteria2", "hy2", "hysteria2+realm", "hy2+realm", "hysteria2+realm+http", "hy2+realm+http",
 		"tuic", "trojan", "vless", "vmess", "ss", "ssr", "socks", "socks5", "socks5h", "http", "https",
-		"anytls", "mierus", "wireguard", "wg", "naive+https", "naive+quic", "masque":
+		"anytls", "mierus", "wireguard", "wg", "naive+https", "naive+quic", "masque", "tsubasa":
 		return true
 	}
 	return false
@@ -374,6 +374,15 @@ func convertShareLine(line string) ([]map[string]any, bool, error) {
 	}
 	if isInnerFormatScheme(scheme) {
 		return nil, countable, &importError{Reason: importReasonInnerFormat}
+	}
+	if scheme == "tsubasa" {
+		// Parse directly so a rejected link (faketcp, via chain, missing
+		// password) reports its reason instead of a generic failure.
+		proxy, err := convert.ParseTsubasaLink(extracted)
+		if err != nil {
+			return nil, countable, &importError{Reason: importReasonInvalid, err: err}
+		}
+		return []map[string]any{proxy}, countable, nil
 	}
 	link, query := normalizeShareLink(extracted)
 	if scheme == "trojan" && query != nil {

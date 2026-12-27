@@ -28,4 +28,6 @@ GPL-3.0 与 PolyForm Noncommercial 在严格意义上并不兼容：GPL 要求�
 
 相对上游 Bettbox fcc1df4 的修改：新增 tsubasa 出站（core/Clash.Meta/adapter/outbound/tsubasa.go）、
 dialer SocketControl 组合（Android VpnService.protect 透传）、Go 工具链升 1.27.5、
-Android 包名改 com.nep.bettbox.tsubasa、更新检查指向本 fork。
+Android 包名改 com.nep.bettbox.tsubasa、更新检查指向本 fork；
+v1.20.7-tsubasa.2 增加 tsubasa:// 分享链接导入（粘贴/订阅/深链，转换逻辑在
+core/Clash.Meta/common/convert/tsubasa.go 与 core/profile/subscription_links.go）。

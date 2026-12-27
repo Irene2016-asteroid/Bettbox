@@ -687,6 +687,14 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 			if proxy, ok := parseMasqueShareLine(line, names); ok {
 				proxies = append(proxies, proxy)
 			}
+
+		case "tsubasa":
+			// Bad tsubasa lines are skipped like every other scheme here, so
+			// one broken node never fails a whole subscription.
+			if proxy, err := ParseTsubasaLink(line); err == nil {
+				proxy["name"] = uniqueName(names, proxy["name"].(string))
+				proxies = append(proxies, proxy)
+			}
 		}
 	}
 

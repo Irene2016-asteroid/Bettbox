@@ -42,9 +42,35 @@ extension AppControllerNavigation on AppController {
         uri.pathSegments.any((segment) => segment.contains('\\'));
   }
 
+  Future<void> _importTsubasaLink(String url, Uri uri) async {
+    // Confirm with name/server only; the link itself carries the password
+    // and is never shown or logged.
+    final name = uri.fragment.isNotEmpty ? uri.fragment : uri.host;
+    final server = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+    final res = await globalState.showMessage(
+      title: appLocalizations.addNode,
+      message: TextSpan(text: 'tsubasa: $name ($server)'),
+    );
+    if (res != true) return;
+    try {
+      final (:nodes, invalid: _) = await parseNodes(url);
+      _ref.read(nodesProvider.notifier).add(nodes);
+      applyProfileDebounce(silence: true);
+      globalState.showNotifier(
+        '${appLocalizations.addNode}: ${nodes.map((node) => node.name).join(', ')}',
+      );
+    } on Object catch (e) {
+      globalState.showNotifier(e.formatError);
+    }
+  }
+
   void initLink() {
     linkManager.initAppLinksListen((url) async {
       final uri = Uri.tryParse(url);
+      if (uri != null && uri.scheme == 'tsubasa') {
+        await _importTsubasaLink(url, uri);
+        return;
+      }
       if (uri == null || _isRemoteFileUri(uri)) {
         globalState.showNotifier(
           appLocalizations.profileUrlInvalidValidationDesc,

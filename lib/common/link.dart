@@ -20,8 +20,12 @@ class LinkManager {
   ) async {
     destroy();
     subscription = _appLinks.uriLinkStream.listen((uri) {
-      commonPrint.log('Received app link ${uri.host}');
-      if (uri.host == 'install-config') {
+      // Log scheme/host only: a tsubasa link carries its password in
+      // userinfo and must never reach the log.
+      commonPrint.log('Received app link ${uri.scheme}://${uri.host}');
+      if (uri.scheme == 'tsubasa') {
+        installConfigCallBack(uri.toString());
+      } else if (uri.host == 'install-config') {
         final parameters = uri.queryParameters;
         final url = parameters['url'];
         if (url != null) {

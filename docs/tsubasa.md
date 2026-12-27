@@ -17,10 +17,35 @@ tsubasa-tun -mode server -tun-addr 10.9.0.1/24 -gateway -fec -streams -multi
 
 ## 客户端配置
 
+### 方式一：tsubasa:// 链接直接导入（推荐，v1.20.7-tsubasa.2 起）
+
+官方分享链接格式（密码 percent-encode，`#` 后是节点名）：
+
+```
+tsubasa://你的密码@server.example.com:15300?obfs=tls&ip=10.9.0.0/24#Tokyo
+```
+
+四种入口都认：
+
+- **粘贴导入**：「节点 → 添加节点」从剪贴板/扫码/文件/手动输入粘贴链接（可多条、可与其它协议链接混排），
+  生成节点后进代理组。缺省 `paths: 4`、`fec/harq/streams` 开、`udp: true`；缺端口默认 15300；
+  未知参数忽略不报错。
+- **订阅**：订阅返回链接列表（明文多行或 base64 整段，含其它协议混排）可直接作为配置订阅导入，
+  自动生成节点 + 选择组；YAML 配置里混了 `tsubasa://` 行也会被识别转换、并入第一个 select 组，
+  不会整份导入失败。proxy-provider 订阅同样识别。
+- **深链唤起**：在浏览器/其它 App 点 `tsubasa://...` 链接会唤起本 App，确认后导入为节点
+  （确认框只显示节点名与服务器，不显示带密码的完整链接）。
+
+参数说明：`obfs=tls` 开 TLS 前缀混淆，`obfs=none`/不写为关（链接语义，与 YAML 里
+`obfs: none` 表示开随机前缀不同，导入时已正确映射）；`look=quic&sni=站点名` 为 QUIC 伪装；
+`ip=` 是 TUN 模式的客户端地址，本客户端是 streams 模式无 TUN 接口，接受但忽略；
+`transport=faketcp`、`via=` 中继链、`also=` 多地址暂不支持，导入时会明确报错说明原因，
+不会静默按直连处理。
+
+### 方式二：手写 YAML
+
 1. 复制 [tsubasa-config-template.yaml](tsubasa-config-template.yaml)，把 `server` 改成你的服务端 IP/域名，
    `password` 改成你的服务端密码。
-   - 若你手里是 `tsubasa://` 链接：链接里没有单独的 password 字段，
-     **密码就是 `tsubasa://` 后面、`@` 前面那一整串**（末尾字符别漏），填错或漏填延迟测试直接 timeout。
 2. 在 App 内「配置/订阅 → 从文件导入」导入该 YAML 并启用。
 3. 先测节点延迟（应有数值而非 timeout），再开 TUN 查出口 IP 应为服务端 IP。
 
@@ -41,7 +66,7 @@ tsubasa-tun -mode server -tun-addr 10.9.0.1/24 -gateway -fec -streams -multi
 
 ## 已知限制
 
-- tsubasa 节点**不能在 App 节点编辑 UI 里编辑**，只能改配置文件导入（UI 不认识该类型）。
+- tsubasa 节点可在「添加节点」里以链接/YAML 导入；节点编辑 UI 对该类型只做 YAML 文本编辑。
 - `transport` 仅 UDP；Android 防回环靠 VpnService.protect 透传到每条 path 的 UDP socket。
 - 本 Release 只提供 Android arm64 APK（自签名，包名 `com.nep.bettbox.tsubasa`，与官方版共存）。
 - App 内更新检查已指向本 fork，不会再被官方包覆盖。

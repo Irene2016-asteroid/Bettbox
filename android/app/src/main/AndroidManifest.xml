@@ -76,6 +76,7 @@
                 <data android:scheme="clashmeta" android:host="install-config" />
                 <data android:scheme="flclash" android:host="install-config" />
                 <data android:scheme="bettbox" android:host="install-config" />
+                <data android:scheme="tsubasa" />
             </intent-filter>
         </activity>
 
@@ -105,6 +106,7 @@
                 <data android:scheme="clashmeta" android:host="install-config" />
                 <data android:scheme="flclash" android:host="install-config" />
                 <data android:scheme="bettbox" android:host="install-config" />
+                <data android:scheme="tsubasa" />
             </intent-filter>
         </activity-alias>
 
@@ -136,6 +138,7 @@
                 <data android:scheme="clashmeta" android:host="install-config" />
                 <data android:scheme="flclash" android:host="install-config" />
                 <data android:scheme="bettbox" android:host="install-config" />
+                <data android:scheme="tsubasa" />
             </intent-filter>
         </activity-alias>
 

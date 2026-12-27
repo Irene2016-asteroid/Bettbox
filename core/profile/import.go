@@ -425,6 +425,16 @@ func HandleImport(params *ImportProfileParams) string {
 		}
 	}
 	data = patchYamlTabs(patchJsonSlashEscapes(data))
+	// Share-link list subscriptions (tsubasa:// and friends, plain or
+	// base64, or stray link lines inside a YAML config) do not validate
+	// as configs; convert them instead of failing the whole import.
+	// Content that already parses as a config is left untouched.
+	if checkProfileContent(data, params.AgeSecretKey, false) != "" {
+		if converted, ok := convertLinkListProfile(data); ok &&
+			checkProfileContent(converted, params.AgeSecretKey, false) == "" {
+			data = converted
+		}
+	}
 	if existing, err := os.ReadFile(params.Output); err == nil && bytes.Equal(existing, data) {
 		return ""
 	}

@@ -2,6 +2,8 @@
 > 在 mihomo 内核新增 tsubasa 协议原生出站（`type: tsubasa`），节点可进代理组、吃规则与故障转移。
 > **仅供个人非商业试用，禁止商用售卖**（tsubasa 部分为 PolyForm Noncommercial，见 [NOTICE.md](NOTICE.md)）。
 > 用法与配置模板见 [docs/tsubasa.md](docs/tsubasa.md)。Android arm64 包名 `com.nep.bettbox.tsubasa`，与官方版可共存。
+> **一键装服务端**（自己的 Linux 服务器上跑，装完输出 `tsubasa://` 链接粘回 App 导入）：
+> `curl -fsSL https://raw.githubusercontent.com/MechanicF/Bettbox/nep/tsubasa-outbound/scripts/install-tsubasa.sh | sudo bash`
 
 <div align="center">
 

@@ -1,287 +1,100 @@
-> **⚠️ 这是 Bettbox 的个人 fork（Bettbox Tsubasa），非官方版。**
-> 在 mihomo 内核新增 tsubasa 协议原生出站（`type: tsubasa`），节点可进代理组、吃规则与故障转移。
-> **仅供个人非商业试用，禁止商用售卖**（tsubasa 部分为 PolyForm Noncommercial，见 [NOTICE.md](NOTICE.md)）。
-> 用法与配置模板见 [docs/tsubasa.md](docs/tsubasa.md)。Android arm64 包名 `com.nep.bettbox.tsubasa`，与官方版可共存。
-> **一键装服务端**（自己的 Linux 服务器上跑，装完输出 `tsubasa://` 链接粘回 App 导入）：
-> `curl -fsSL https://raw.githubusercontent.com/MechanicF/Bettbox/nep/tsubasa-outbound/scripts/install-tsubasa.sh | sudo bash`
+# Bettbox Tsubasa
 
-<div align="center">
+> Bettbox 的个人 fork，在 mihomo 内核里新增 **tsubasa 协议原生出站**（`type: tsubasa`），
+> 让 tsubasa 节点像普通节点一样进代理组、吃规则分流与故障转移。
+> **仅供个人非商业试用，禁止商用售卖**（tsubasa 部分为 PolyForm Noncommercial 1.0.0，见 [NOTICE.md](NOTICE.md)）。
 
-<h1>Bettbox</h1>
+[English summary](#english-summary)
 
-<p><strong>Another Better Network Toolbox</strong> — 轻量高效的跨平台 Mihomo 网络分流与 DNS 调试工具</p>
+## 这是什么
 
-<p>
-  <a href="https://github.com/appshubcc/Bettbox/releases/latest"><img src="https://img.shields.io/github/v/release/appshubcc/Bettbox?style=flat-square&label=Release&labelColor=1f2328&color=238636" alt="Latest Release" /></a>
-  <a href="https://github.com/MetaCubeX/mihomo/releases/latest"><img src="https://img.shields.io/github/v/release/MetaCubeX/mihomo?style=flat-square&label=Mihomo&labelColor=1f2328&color=6e40c9" alt="Mihomo Core" /></a>
-  <a href="https://signpath.org/projects/bettbox/"><img src="https://img.shields.io/badge/Signing-SignPath-0969da?style=flat-square&labelColor=1f2328" alt="SignPath Code Signing" /></a>
-  <a href="https://t.me/bettbox_chat"><img src="https://img.shields.io/badge/Telegram-Chat-26A5E4?style=flat-square&labelColor=1f2328&logo=telegram&logoColor=white" alt="Telegram Chat" /></a>
-  <a href="https://t.me/appshub_channel"><img src="https://img.shields.io/badge/Telegram-Channel-26A5E4?style=flat-square&labelColor=1f2328&logo=telegram&logoColor=white" alt="Telegram Channel" /></a>
-</p>
+[Bettbox](https://github.com/appshubcc/Bettbox) 是基于 [mihomo](https://github.com/MetaCubeX/mihomo) 的跨平台网络工具；
+[tsubasa](https://github.com/AFK-in-RL/tsubasa) 是面向劣化链路（高丢包、乱序、尺寸窗口丢弃）的 UDP 隧道协议。
+上游 Bettbox/mihomo 不支持 tsubasa，本 fork 把 tsubasa 出站做进内核：
 
-<p>
-  <a href="#核心特性">核心特性</a> &nbsp;·&nbsp;
-  <a href="#安装与下载">安装与下载</a> &nbsp;·&nbsp;
-  <a href="#常见问题">常见问题</a> &nbsp;·&nbsp;
-  <a href="#开发者指南">开发者指南</a> &nbsp;·&nbsp;
-  <a href="#支持与推荐">支持与推荐</a> &nbsp;·&nbsp;
-  <a href="#致谢">致谢</a>
-</p>
+- 节点类型 `type: tsubasa`（兼容 `type: tsubasa-tun`），参数见 [docs/tsubasa.md](docs/tsubasa.md)
+- tsubasa 节点可进 select / url-test / fallback 等策略组，参与规则分流与延迟测试
+- Android VPN 模式下 socket protect 透传，tsubasa 每条 path 都走 protect，不回环
+- 当前内核 tsubasa 版本 **v313.05**，与 310/312 世代服务端互通
 
-<p>
-  <sub>
-    <strong>简体中文</strong> &nbsp;/&nbsp;
-    <a href="readme/README_en.md">English</a> &nbsp;/&nbsp;
-    <a href="readme/README_ru.md">Русский</a> &nbsp;/&nbsp;
-    <a href="readme/README_fa.md">فارسی</a> &nbsp;/&nbsp;
-    <a href="readme/README_ja.md">日本語</a> &nbsp;/&nbsp;
-    <a href="readme/README_ko.md">한국어</a>
-  </sub>
-</p>
+## 功能
 
-<br />
+- **tsubasa:// 链接直接导入**：粘贴分享链接生成节点，多条可混排，坏行跳过并报原因
+- **订阅识别**：纯链接列表、base64、YAML 混链接行都能转换，不整份解析失败；
+  proxy-provider 订阅同样识别
+- **深链唤起**：浏览器点击 `tsubasa://` 链接可唤起 App 导入（Android / Windows），
+  确认框只显示节点名与服务器，不显示完整链接
+- Bettbox 原有功能保留：规则/全局/直连模式、策略组、延迟测试、日志、TUN 等
 
-<img src="snapshots/home.jpg" alt="Bettbox 桌面端与移动端界面预览" width="100%" />
+## 下载
 
-</div>
+Android arm64（包名 `com.nep.bettbox.tsubasa`，与官方版可共存，可覆盖升级本 fork 旧版）：
 
-<br />
+**[Releases](https://github.com/MechanicF/Bettbox/releases)** —— 最新版 `v1.20.7-tsubasa.3`
 
-## 核心特性
+## 一键安装 tsubasa 服务端
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <p><strong>性能稳定，开箱即用</strong></p>
-      <ul>
-        <li>完善的独家桌面端预置权限处理、TUN 稳定性与托管分流模式，安装后即可投入使用</li>
-        <li>深度优化内存与功耗：移动端高效单进程架构、Doze 休眠与智能自动启停，桌面端常驻低占用</li>
-        <li>配置解析与校验直通内核，不阻塞界面，配合极端网络边界容错与双重校验，适合长期稳定运行</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <p><strong>多端同步，高度定制</strong></p>
-      <ul>
-        <li>支持 WebDAV 多端加密备份同步、订阅合并与可视化参数规则编辑，改动即时生效</li>
-        <li>动态组合变化的模块化首页 Widget，搭配全平台桌面托盘代理组控制与全局快捷键</li>
-        <li>支持 Material 3 动态取色、纯黑模式、自定义壁纸/图标/标题，以及多种测速动效</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <p><strong>全能工具与脚本扩展</strong></p>
-      <ul>
-        <li>首个内置独家规则查询、网络测速、DNS 追踪、路由诊断、STUN/NAT 检测、iPerf3 等</li>
-        <li>集成 Rust 驱动的高性能 <code>Code_forge</code> 编辑器与高性能脚本引擎，流畅处理大型配置文件</li>
-        <li>首个支持外置 JavaScript 覆写脚本自动<a href="#script-ui">联动 UI 图形化开关</a>，兼顾高阶定制与日常易用</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <p><strong>平台生态与安全溯源</strong></p>
-      <ul>
-        <li>桌面端原生支持 ARM64，同时维护旧硬件 <code>Compatible</code> 兼容版；Android TV 完整大屏适配支持扫码导入配置</li>
-        <li>内核紧跟 Mihomo 主线，支持 Age 加密配置保护；全平台仅申请最小权限，无广告、同时保持零后台数据收集</li>
-        <li>GitHub CI/CD 全自动构建公开可审计，当前已通过 <a href="https://signpath.org/projects/bettbox/">SignPath</a> 开源安全审核，Windows 端提供数字签名认证</li>
-      </ul>
-    </td>
-  </tr>
-</table>
-
-<br />
-
-## 安装与下载
-
-前往 **[GitHub Releases](https://github.com/appshubcc/Bettbox/releases/latest)** 下载对应平台的最新安装包：
-
-| 平台 | 最低系统要求 | 支持架构 / 版本 | 说明 |
-| :--- | :--- | :--- | :--- |
-| **Windows** | Windows 8.1+ | `x64` / `arm64` | SignPath OV 代码签名，安装包内置权限处理 |
-| **macOS** | macOS 12.0+ | `Apple Silicon` / `Intel` | `.dmg` 镜像安装 |
-| **Linux** | Kernel 5.4+ | `x64` / `arm64` | 提供标准版与旧 CPU `Compatible` 兼容版 |
-| **Android** | Android 7.0+ | `ARMv8` / `ARMv7` / `x86_64` / `Universal` | 现代设备优先选择 `ARMv8` |
-| **Android TV** | Android 7.0+ | `ARMv8` / `ARMv7` (32 位) | 完整大屏遥控适配 |
-| **HarmonyOS NEXT** | — | Android 安装包 | 配合 [卓易通](https://harmonyos.cool/android-app) 稳定运行 |
-
-**Arch Linux（社区维护 AUR）**
+节点需要一台自己的 Linux 服务器（Debian/Ubuntu，amd64/arm64）跑官方 `tsubasa-tun`。
+一行命令装好，自动生成随机密码、建 systemd 服务，最后输出 `tsubasa://` 链接，粘回 App 导入即可：
 
 ```bash
-# 标准版（由 lyj404 维护：https://github.com/lyj404/bettbox-aur）
-yay -S bettbox-bin              # 或 paru -S bettbox-bin
-
-# AMD64-v1 兼容版（由 VillagerTom 维护：https://github.com/VillagerTom）
-yay -S bettbox-compatible-bin   # 或 paru -S bettbox-compatible-bin
+curl -fsSL https://raw.githubusercontent.com/MechanicF/Bettbox/nep/tsubasa-outbound/scripts/install-tsubasa.sh | sudo bash
 ```
 
-<br />
+- 可选参数：`--port 15300`（占用 PORT..PORT+3 四个 UDP 端口）、`--name 节点名`、`--host 域名或IP`
+- 升级：`bash install-tsubasa.sh --upgrade`（保留密码与配置）；卸载：`--uninstall`；换密码：`--force`
+- 重复运行幂等，不覆盖已有密码；密码只在本机生成并打印，不回传任何地方，无遥测
+- 二进制只从官方 [AFK-in-RL/tsubasa](https://github.com/AFK-in-RL/tsubasa) Release 下载并验 SHA256SUMS
+- 云厂商安全组记得放行 UDP 15300-15303；装了 qrencode 会顺带打印终端二维码
 
-## 常见问题
+## tsubasa 节点用法
 
-<details>
-<summary><strong>旧硬件兼容版本与 Android 运行环境说明</strong></summary>
-<br />
+链接导入最省事；手动写 YAML 也可以：
 
-- **Android**：系统需满足 Android 7.0+，请检查是否已授予充足的后台运行权限，避免被系统后台策略回收
-- **桌面端旧硬件**：若设备 CPU 较旧或不支持较新指令集，请按架构选择对应的 `Compatible` 兼容版本
-- **安全与隐私**：Bettbox 全流程开源透明，CI/CD 自动构建并由 SignPath 开源基金会审核签名，不收集任何用户数据
-
-</details>
-
-<details>
-<summary><strong>桌面端权限与 TUN 虚拟网卡授权</strong></summary>
-<br />
-
-- **Windows**：安装包已内置管理员权限处理，日常使用无需反复手动授权
-- **macOS / Linux**：开启 TUN 虚拟网卡时，请在系统弹窗中输入正确的系统密码以完成授权
-- **排障建议**：如遇异常报错，请先确认后台无其他代理软件占用冲突端口，并在提交反馈时附带 Debug 日志
-
-</details>
-
-<details>
-<summary><strong>macOS 首次安装提示无法打开怎么办？</strong></summary>
-<br />
-
-根据芯片架构（Intel / Apple Silicon）下载 `.dmg` 安装包，将 Bettbox 拖入 `应用程序 (Applications)` 文件夹
-
-由于[当前暂未购买 Apple 商业开发者证书](https://support.apple.com/en-us/102445)，首次启动请按以下任一方式解除系统拦截：
-
-1. **推荐**：在「访达 → 应用程序」中**右键点击 Bettbox → 打开**，在系统确认弹窗中再次点击「打开」
-2. **备选**：若已被阻止，前往「系统设置 → 隐私与安全性」，找到 Bettbox 并点击「仍要打开」
-
-首次开启 TUN 模式时，按系统提示输入密码允许创建虚拟网络接口即可
-
-</details>
-
-<details>
-<summary><strong>订阅导入失败或节点异常如何排查？</strong></summary>
-<br />
-
-- 若导入失败，请优先在服务商后台重置订阅链接后重新尝试
-- 若持续异常，请先向节点服务商核对配置格式；确认属于客户端问题后，欢迎随时提交高质量 Issue
-
-</details>
-
-<br />
-
-## 开发者指南
-
-<details>
-<summary><strong>从源码构建（以 Windows 为例）</strong></summary>
-<br />
-
-- **系统要求**：Windows 10 及以上
-- **依赖环境**：`Git`、`Visual Studio`、`Flutter 3.47.x`、`Golang`、`Inno Setup`、`Rust`
-
-```bash
-# 获取依赖
-flutter pub get
-
-# 仅构建 Core 内核
-dart .\setup.dart windows --arch amd64 --out core
-
-# 构建应用（追加 --compatible 可生成兼容版）
-dart .\setup.dart windows --arch amd64 --out app --compatible
+```yaml
+proxies:
+  - name: "🇭🇰 香港-Tsubasa"
+    type: tsubasa
+    server: example.com
+    port: 15300
+    password: "你的密码"
+    udp: true
+    transport: udp        # 目前仅支持 udp
+    obfs: tls
+    fec: true
+    harq: true
+    streams: true
+    paths: 4
 ```
 
-构建完成后，最终产物位于 `dist/` 目录
+完整字段与注意事项（`obfs-prefix` 不要写 `tls`、`look-name` 避开 google/youtube/facebook 等）
+见 [docs/tsubasa.md](docs/tsubasa.md)。
 
-</details>
+## 构建
 
-<a id="script-ui"></a>
-<details>
-<summary><strong>自定义覆写脚本 UI 适配</strong></summary>
-<br />
+- Flutter 界面 + Go 内核（`core/`，含 mihomo 与 tsubasa 出站），Go 需 1.27.5+
+- Android：先编内核 `.so` 再 `flutter build apk`，具体脚本见仓库 `scripts/` 与各平台目录
+- 本 fork 的发布包为自签名，仅供个人试用
 
-Bettbox 支持外置 JavaScript 覆写脚本与内置图形化开关联动。以 AIsouler 的 [MyClash 脚本/配置分享](https://github.com/AIsouler/MyClash) 为例，在脚本首行添加以下声明即可启用：
+## 许可证与致谢
 
-```js
-const Compatible_With_Bettbox = { ruleOptionsEnable: true };
-```
+本项目是 fork，不是原创项目，感谢上游：
 
-若开关同时包含策略组与其他功能开关，可通过 `policyGroupOptions` 声明策略组开关名称；未声明的开关将自动归纳至「其他设置」二级菜单（未声明 `policyGroupOptions` 或名称不匹配时，所有开关将平铺展示）：
+- [Bettbox](https://github.com/appshubcc/Bettbox)（appshubcc）—— 界面与应用框架，GPL-3.0
+- [mihomo](https://github.com/MetaCubeX/mihomo)（MetaCubeX）—— 代理内核，GPL-3.0
+- [tsubasa](https://github.com/AFK-in-RL/tsubasa)（AFK-in-RL）—— 隧道协议与服务端，
+  PolyForm Noncommercial 1.0.0（非商业使用，商用需作者授权）
 
-```js
-const Compatible_With_Bettbox = {
-  ruleOptionsEnable: true,
-  // 声明属于策略组的开关名称，需与 ruleOptionsEnable 中的键完全一致
-  policyGroupOptions: ['🚀 节点选择', '🛑 广告拦截'],
-};
-```
+许可证全文见 [LICENSES/](LICENSES/) 与 [NOTICE.md](NOTICE.md)。GPL-3.0 与 PolyForm Noncommercial
+组合的兼容性说明也在 NOTICE 里如实写明：本 fork 仅供个人非商业试用，禁止商用售卖。
 
-</details>
+## English summary
 
-<br />
-
-## 支持与推荐
-
-### 推荐服务
-
-<table>
-  <tbody>
-    <tr>
-      <td width="170" align="center" valign="middle">
-        <a href="https://api.muteki.site/register?aff=BETTBOX">
-          <img src="https://raw.githubusercontent.com/sub-store-org/Sub-Store/master/assets/banners/MaruCode.jpg" alt="MaruCode" width="150" />
-        </a>
-      </td>
-      <td valign="middle">
-        <a href="https://api.muteki.site/register?aff=BETTBOX"><strong>MaruCode</strong></a> 是一家偶尔做做慈善的小破站 API，自营号池，不搞充值营销套路，随用随冲，<strong>站内大群 3K 人，主要提供 Codex(6.2 Astra Sol)、Claude(Fable 5.2 Opus5.5)、GPT Image 2.6 等主流模型</strong>，支持 WebSocket 协议，明码标价（Codex 0.04x, Claude 0.25x），<a href="https://api.muteki.site/register?aff=BETTBOX">新用户注册</a>
-      </td>
-    </tr>
-  </tbody>
-</table>
-
-| 线路类型 | 推荐服务 | 亮点 / 专属福利 |
-| :--- | :--- | :--- |
-| **IEPL 专线** | [百变小樱](https://www.bbxy01.net/v2/register?code=bettbox68) | 专享 68 折优惠码：`bettbox68`（[相关介绍](https://t.me/appshub_channel/381)） |
-| **海外中转** | [宝云](https://xn--9kqw13a.com) | 4 元 200G 起 · 季付 19 元 500G · 多档一次性流量包 |
-| **海外中转** | [九云](https://xn--sjque.com) | 6 元 150G 起 · 9 元 300G 起 · 季付 18 元 200G |
-| **低价直连** | [良心云](https://xn--9kqz23b19z.com/#/register?code=VTnrQYAj) · [吹雪云](https://xn--9kqs1lo79d.com/#/register?code=skKMTab7) · [一分](https://xn--4gqx1hgtfdmt.com/#/register?code=AuCiXprV) | 起步价最低 2 元 100G，比较适合备用 |
-
-> [!NOTE]
-> 以上链接基本为自用或 Telegram 群组讨论推荐，此处仅作 AFF 展示（通过链接购买第三方服务时，开发者可获得少量佣金支持），不代表对其服务作出承诺或保证，请自行甄别并合理选择
-
-### 赞助开发
-
-如果这个项目对您有所帮助，可以通过上方推荐链接或以下加密货币地址支持持续维护：
-
-| 网络 | 地址 |
-| :--- | :--- |
-| **BNB Chain (BEP-20) / ETH (ERC-20) / Polygon** | `0xF8B1B39431013359D83F38a4e403087624618E67` |
-| **TRON (TRC-20)** | `TCkTtZfF2WrciZLaJj3e1aqrh3zdTnCkDa` |
-| **Bitcoin** | `bc1qu950cl6035qvllmzk6cfw3l30j2lg3cq9n6g6h` |
-
-<br />
-
-## 致谢
-
-<table>
-  <tr>
-    <td valign="middle"><img alt="SignPath" src="https://signpath.org/assets/favicon-50x50.png" width="32" /></td>
-    <td valign="middle">Free code signing on Windows provided by <a href="https://signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org/">SignPath Foundation</a>.</td>
-  </tr>
-</table>
-
-- **[FlClash](https://github.com/chen08209/FlClash)**：项目起源于优秀的开源项目 FlClash，向原作者的开创性探索与贡献致敬
-- **[Mihomo](https://github.com/MetaCubeX/mihomo)**：强大灵活的核心驱动
-- **[Contributors](https://github.com/appshubcc/Bettbox/graphs/contributors)**：感谢所有为 Bettbox 贡献代码、反馈问题与参与社区建设的兄弟们
-
-同时感谢以下开源项目的启发与参考：[Zashboard](https://github.com/Zephyruso/zashboard)、[CMFA](https://github.com/MetaCubeX/ClashMetaForAndroid)、[Sparkle](https://github.com/xishang0128/sparkle)、[SFA](https://github.com/SagerNet/sing-box-for-android)、[HUSI](https://github.com/xchacha20-poly1305/husi)、[V2rayN](https://github.com/2dust/v2rayN)、[Bett-rules](https://github.com/appshubcc/bett-rules)
-
-<br />
-
-## Star History
-
-<p align="center">
-  <a href="https://www.star-history.com/?repos=appshubcc%2FBettbox&type=timeline&legend=top-left">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=appshubcc/Bettbox&type=date&theme=dark&legend=top-left" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=appshubcc/Bettbox&type=date&legend=top-left" />
-      <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=appshubcc/Bettbox&type=date&legend=top-left" />
-    </picture>
-  </a>
-</p>
-
-## 开源协议
-
-本项目采用 [GPL-3.0 License](LICENSE) 开源协议
+Bettbox Tsubasa is a personal fork of [Bettbox](https://github.com/appshubcc/Bettbox) that adds a native
+**tsubasa outbound** (`type: tsubasa`) to the mihomo core, so tsubasa nodes work in proxy groups,
+rules, failover and latency tests. It supports importing `tsubasa://` share links (paste, subscription
+lists/base64/mixed YAML, and deep links). Android arm64 builds are on the
+[Releases](https://github.com/MechanicF/Bettbox/releases) page. To self-host a server, run the one-line
+installer in `scripts/install-tsubasa.sh` on your own Linux box; it prints a `tsubasa://` link to import.
+Noncommercial use only: tsubasa is PolyForm Noncommercial 1.0.0; Bettbox/mihomo are GPL-3.0.
+See [NOTICE.md](NOTICE.md).

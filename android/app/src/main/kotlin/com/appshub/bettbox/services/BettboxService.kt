@@ -19,6 +19,7 @@ import com.appshub.bettbox.RunState
 import com.appshub.bettbox.R
 import com.appshub.bettbox.core.Core
 import com.appshub.bettbox.models.VpnOptions
+import com.appshub.bettbox.modules.RecoveryWakeLock
 import com.appshub.bettbox.plugins.VpnPlugin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,8 +56,21 @@ class BettboxService : Service(), BaseServiceInterface {
                         return
                     }
                     Intent.ACTION_SCREEN_ON -> {
+                        // Core heals dead sessions after a long
+                        // screen-off; hold CPU awake for the rebuild.
+                        if (GlobalState.currentRunState == RunState.START) {
+                            context?.let { RecoveryWakeLock.hold(it) }
+                        }
                         VpnPlugin.notifyScreenStateChanged(true)
                         VpnPlugin.updateSpeedTicker(true)
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        if (GlobalState.currentRunState == RunState.START) {
+                            context?.let { RecoveryWakeLock.hold(it) }
+                            // Unlock signal: heals if SCREEN_ON was
+                            // missed, deduped in core otherwise.
+                            Core.notifyWakeHeal("user-present")
+                        }
                     }
                 }
                 if (GlobalState.currentRunState != RunState.START && !GlobalState.isSmartStopped) return

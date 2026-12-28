@@ -24,6 +24,7 @@ import com.appshub.bettbox.extensions.getIpv6RouteAddress
 import com.appshub.bettbox.extensions.toCIDR
 import com.appshub.bettbox.models.AccessControlMode
 import com.appshub.bettbox.models.VpnOptions
+import com.appshub.bettbox.modules.RecoveryWakeLock
 import com.appshub.bettbox.plugins.ServicePlugin
 import com.appshub.bettbox.plugins.VpnPlugin
 import com.appshub.bettbox.R
@@ -87,8 +88,21 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
                         return
                     }
                     Intent.ACTION_SCREEN_ON -> {
+                        // Core heals dead sessions after a long
+                        // screen-off; hold CPU awake for the rebuild.
+                        if (GlobalState.currentRunState == RunState.START) {
+                            context?.let { RecoveryWakeLock.hold(it) }
+                        }
                         VpnPlugin.notifyScreenStateChanged(true)
                         VpnPlugin.updateSpeedTicker(true)
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        if (GlobalState.currentRunState == RunState.START) {
+                            context?.let { RecoveryWakeLock.hold(it) }
+                            // Unlock signal: heals if SCREEN_ON was
+                            // missed, deduped in core otherwise.
+                            Core.notifyWakeHeal("user-present")
+                        }
                     }
                 }
                 if (GlobalState.currentRunState != RunState.START && !GlobalState.isSmartStopped) return
@@ -231,6 +245,13 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == SERVICE_INTERFACE) {
+            // START_STICKY restart after process kill (or always-on
+            // VPN start): ColdStart.resume rebuilds core+VPN from
+            // the saved snapshot when the UI engine is gone and the
+            // user had not stopped it. Hold CPU awake so the OEM
+            // freezer cannot kill the rebuild halfway.
+            Log.i(TAG, "sticky/always-on start (intent=${intent?.action}), resuming")
+            RecoveryWakeLock.hold(this)
             ColdStart.resume()
         }
         if (intent?.action == "UPDATE_NOTIFICATION_SPEED") {

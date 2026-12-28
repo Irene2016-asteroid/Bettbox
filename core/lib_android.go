@@ -341,6 +341,17 @@ func getAndroidVpnOptions() *C.char {
 //export setScreenState
 func setScreenState(on C.int) {
 	toolbox.SetTrafficScreenOn(on != 0)
+	// Long screen-off -> screen-on heals dead sessions here, in the
+	// core, regardless of Doze state or network-key changes.
+	handleScreenState(on != 0)
+}
+
+//export wakeHeal
+func wakeHeal(reason *C.char) {
+	defer func() {
+		_ = recover()
+	}()
+	handleWakeHeal(C.GoString(reason))
 }
 
 //export setState

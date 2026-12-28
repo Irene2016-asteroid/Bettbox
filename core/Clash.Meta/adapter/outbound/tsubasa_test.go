@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AFK-in-RL/tsubasa/link"
 	"github.com/AFK-in-RL/tsubasa/relay"
 )
 
@@ -338,4 +339,59 @@ func TestTsubasaConcurrentFailureRebuildsOnce(t *testing.T) {
 		}
 	}
 	out.invalidate(nil)
+}
+
+func TestPathsAllDead(t *testing.T) {
+	cases := []struct {
+		name  string
+		paths []link.PathStat
+		want  bool
+	}{
+		{"no paths", nil, false},
+		{"active alive", []link.PathStat{{Active: true}}, false},
+		{"active dead", []link.PathStat{{Active: true, Dead: true}}, true},
+		{"one active alive among dead", []link.PathStat{{Active: true, Dead: true}, {Active: true}}, false},
+		{"inactive alive does not save", []link.PathStat{{Active: true, Dead: true}, {Dead: false}}, true},
+		{"all inactive dead", []link.PathStat{{Dead: true}, {Dead: true}}, true},
+		{"all inactive alive", []link.PathStat{{}, {}}, false},
+	}
+	for _, c := range cases {
+		if got := pathsAllDead(c.paths); got != c.want {
+			t.Errorf("%s: pathsAllDead=%v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPrewarmWakeUnreachableBoundedAndSingleFlight(t *testing.T) {
+	out, _, _ := fakeTsubasa(t)
+	// Unreachable server (127.0.0.1:15300, nothing listening): the
+	// pre-dial must respect ctx instead of hanging, and must have
+	// dropped the stale cached client via CloseIdle first.
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := out.PrewarmWake(ctx)
+	if err == nil {
+		t.Fatal("prewarm to unreachable server reported success")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("prewarm ignored ctx budget: %s", elapsed)
+	}
+	// Single-flight: while one loop holds prewarmMu, another call
+	// returns immediately with nil (skip), never a second loop.
+	out.prewarmMu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- out.PrewarmWake(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("concurrent prewarm should skip with nil, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("concurrent prewarm blocked instead of skipping")
+	}
+	out.prewarmMu.Unlock()
+	if out.client != nil {
+		out.invalidate(nil)
+	}
 }

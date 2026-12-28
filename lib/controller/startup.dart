@@ -232,6 +232,7 @@ extension AppControllerStartup on AppController {
         autoUpdateProfiles();
       });
       _scheduleUpdateCheck();
+      _scheduleBatteryWhitelistPrompt();
 
       final isWindowVisible = await window?.isVisible ?? false;
       if (isWindowVisible) {
@@ -271,6 +272,50 @@ extension AppControllerStartup on AppController {
         _ref.read(initProvider.notifier).value = true;
       }
     }
+  }
+
+  /// Guide the user to the battery-optimisation whitelist once in
+  /// a while when it is missing: without it OEM battery managers
+  /// freeze/kill the VPN during long lock screens and the tunnel
+  /// is dead on unlock. Throttled by shouldPromptBatteryWhitelist.
+  void _scheduleBatteryWhitelistPrompt() {
+    if (!system.isAndroid) return;
+    Future.delayed(const Duration(seconds: 4), () async {
+      try {
+        if (globalState.isExiting) return;
+        final ignoring = await app.isIgnoringBatteryOptimizations();
+        final prefs = await preferences.sharedPreferencesCompleter.future;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (!shouldPromptBatteryWhitelist(
+          ignoringBatteryOptimizations: ignoring,
+          lastPromptMs: prefs?.getInt(batteryPromptKey),
+          nowMs: nowMs,
+        )) {
+          return;
+        }
+        await prefs?.setInt(batteryPromptKey, nowMs);
+        final isZh = Platform.localeName.toLowerCase().startsWith('zh');
+        final res = await globalState.showMessage(
+          title: appLocalizations.batteryOptimization,
+          confirmText: isZh ? '去设置' : 'Open settings',
+          cancelText: isZh ? '以后再说' : 'Later',
+          message: TextSpan(
+            text: isZh
+                ? '未加入电池优化白名单时，长时间锁屏后系统可能冻结或杀掉 VPN，解锁后隧道会失效。'
+                      '建议允许忽略电池优化，并在系统设置中把本应用设为「电池不限制」、允许自启动和后台运行。'
+                : 'Without the battery-optimisation whitelist, the system may freeze or kill '
+                      'the VPN during long lock screens and the tunnel dies on unlock. '
+                      'Allow ignoring battery optimisation, and set this app to unrestricted '
+                      'battery with auto-start/background running allowed.',
+          ),
+        );
+        if (res == true) {
+          await app.requestIgnoreBatteryOptimizations();
+        }
+      } catch (e) {
+        commonPrint.warn('Battery whitelist prompt failed: $e');
+      }
+    });
   }
 
   Future<bool?> _takeRestartAutoStart() async {

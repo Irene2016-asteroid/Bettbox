@@ -94,6 +94,7 @@ func handleInitClash(paramsString string) bool {
 		toolbox.InitKvStore(params.HomeDir)
 		isInit = true
 		ensureLogSubscriber()
+		startWakeWatchdog()
 		platform.InitPermissionGuard(params.HomeDir)
 		t.StartIPv6Monitor(func() {
 			syncRunningTunInet6()
@@ -1200,6 +1201,8 @@ func handleSuspend(mode int) bool {
 			resumeHealthChecks()
 			resumeWireGuard()
 			overlay.ActivateAuto()
+			markWakeHeal()
+			prewarmSelectedAsync("smart-resume")
 
 			runLock.Lock()
 			cfg := currentConfig
@@ -1218,10 +1221,17 @@ func handleSuspend(mode int) bool {
 			resumeHealthChecks()
 			// Wake-up kick: if the process was frozen before the doze
 			// suspend callback ran, sessions (tsubasa above all) may
-			// still hold dead NAT mappings. Closing idle outbounds
-			// here forces the next dial to rebuild; for outbounds
-			// already closed at suspend this is a no-op.
+			// still hold dead NAT mappings. Close stale tracked
+			// connections (apps reconnect instead of hanging) and
+			// idle outbounds, then pre-dial the selected tsubasa
+			// node so the session is live before the first user
+			// dial. Marking dedupes the SCREEN_ON/USER_PRESENT heal
+			// that fires for the same unlock.
+			closeConnections()
 			closeIdleOutbounds(tunnel.Proxies(), tunnel.Providers())
+			resolver.ResetConnection()
+			markWakeHeal()
+			prewarmSelectedAsync("doze-resume")
 		}
 
 	default:

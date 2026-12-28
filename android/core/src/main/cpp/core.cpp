@@ -95,6 +95,13 @@ Java_com_appshub_bettbox_core_Core_networkChanged(JNIEnv *, jobject) {
 }
 
 extern "C"
+JNIEXPORT void JNICALL
+Java_com_appshub_bettbox_core_Core_wakeHeal(JNIEnv *env, jobject, jstring reason) {
+    scoped_string reason_chars = get_string(reason);
+    wakeHeal(reason_chars);
+}
+
+extern "C"
 JNIEXPORT jboolean JNICALL
 Java_com_appshub_bettbox_core_Core_fillTraffic(JNIEnv *env, jobject, jlongArray out) {
     if (out == nullptr || env->GetArrayLength(out) < 2) {

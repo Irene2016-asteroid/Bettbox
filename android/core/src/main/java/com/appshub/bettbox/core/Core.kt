@@ -9,6 +9,7 @@ object Core {
     private external fun suspend(suspended: Int)
     private external fun setScreenState(on: Int)
     private external fun networkChanged()
+    private external fun wakeHeal(reason: String)
     private external fun fillTraffic(out: LongArray): Boolean
     private external fun purgeMemory(all: Boolean)
     private external fun quickStart(initParams: String, setupParams: String, stateParams: String): String
@@ -135,6 +136,15 @@ object Core {
             networkChanged()
         }.onFailure {
             Log.e("Core", "Error calling networkChanged: ${it.message}", it)
+        }
+    }
+
+    fun notifyWakeHeal(reason: String) {
+        runCatching {
+            Log.d("Core", "wakeHeal called: $reason")
+            wakeHeal(reason)
+        }.onFailure {
+            Log.e("Core", "Error calling wakeHeal: ${it.message}", it)
         }
     }
 

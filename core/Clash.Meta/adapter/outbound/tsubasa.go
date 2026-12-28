@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/AFK-in-RL/tsubasa/crypto"
+	"github.com/AFK-in-RL/tsubasa/link"
 	"github.com/AFK-in-RL/tsubasa/relay"
 
 	"github.com/metacubex/mihomo/component/dialer"
@@ -48,6 +49,10 @@ type Tsubasa struct {
 	// dialing counts dialOnce attempts in flight (waitStreams/open), so
 	// CloseIdle can tell a fresh handshake apart from established conns.
 	dialing int
+	// prewarmMu serialises wake-up pre-dials: SCREEN_ON, USER_PRESENT
+	// and the clock-gap watchdog can all fire within seconds, and only
+	// one prewarm loop per node may run.
+	prewarmMu sync.Mutex
 }
 
 type TsubasaOption struct {
@@ -347,6 +352,17 @@ func (t *Tsubasa) dialOnce(ctx context.Context, open func(*relay.Client) error) 
 		}
 		return t.clientAge(client) > staleAfter, client, err
 	}
+	// Dead-session check: OpenStream returns instantly even on a session
+	// whose NAT mapping died during lock-screen freeze (StreamsAvailable
+	// stays true, writes go nowhere, the app hangs). The relay itself
+	// judges paths dead after unanswered keepalive questions; if every
+	// active path is dead on an old client, treat it as a dead session
+	// and rebuild once instead of handing out a black-hole conn. Fresh
+	// clients are exempt (paths still measuring / server unreachable
+	// surfaces via waitStreams), which also caps this at one rebuild.
+	if t.clientAge(client) > staleAfter && pathsAllDead(client.Paths()) {
+		return true, client, fmt.Errorf("tsubasa %s: 会话路径全部无响应（锁屏/冻结后映射失效），重建会话", t.option.Name)
+	}
 	if err := open(client); err != nil {
 		if ctx.Err() != nil {
 			return false, client, err
@@ -382,7 +398,7 @@ func (t *Tsubasa) withRetry(ctx context.Context, attempt func() (bool, *relay.Cl
 // hits. If the client is invalidated from outside while waiting, it
 // returns errClientInvalidated immediately (via clientDone, with the
 // pointer check as fallback) instead of polling a dead client for the
-// full 20 seconds.
+// full dialWaitTimeout.
 func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 	t.mu.Lock()
 	if t.client != client {
@@ -391,7 +407,7 @@ func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 	}
 	done := t.clientDone
 	t.mu.Unlock()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(dialWaitTimeout)
 	for {
 		if !t.isCurrent(client) {
 			return fmt.Errorf("tsubasa %s: %w", t.option.Name, errClientInvalidated)
@@ -400,7 +416,7 @@ func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("tsubasa %s: 20 秒内未建立会话（服务器不可达，或密码/obfs/fec 参数与服务端不一致）", t.option.Name)
+			return fmt.Errorf("tsubasa %s: %s 内未建立会话（服务器不可达，或密码/obfs/fec 参数与服务端不一致）", t.option.Name, dialWaitTimeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -408,6 +424,84 @@ func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 		case <-done:
 			return fmt.Errorf("tsubasa %s: %w", t.option.Name, errClientInvalidated)
 		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// dialWaitTimeout caps how long one dial waits for a fresh session.
+// The relay handshake retries internally with backoff (200ms..3s), so
+// 12s already covers many attempts on a lossy mobile link; the old 20s
+// only made a dead server / dead wake-up session hang apps longer.
+// A timeout does not invalidate the client: Start keeps retrying in
+// the background and the next dial can still succeed on it.
+const dialWaitTimeout = 12 * time.Second
+
+// pathsAllDead reports whether the relay judges every carrying path
+// dead (keepalive questions asked and unanswered). No paths (no
+// session yet) is not dead: waitStreams owns that case.
+func pathsAllDead(paths []link.PathStat) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	active := 0
+	for _, p := range paths {
+		if !p.Active {
+			continue
+		}
+		active++
+		if !p.Dead {
+			return false
+		}
+	}
+	if active > 0 {
+		return true
+	}
+	for _, p := range paths {
+		if !p.Dead {
+			return false
+		}
+	}
+	return true
+}
+
+// PrewarmWake proactively rebuilds the session after wake-up (screen
+// on / unlock / Doze exit / process thaw) so the first user dial hits
+// a live session instead of discovering a dead NAT mapping itself.
+// CloseIdle first drops the possibly-dead cached client (sparing a
+// fresh handshake already in flight); then dial attempts wait for
+// streams with backoff, because Wi-Fi/cellular often needs a few
+// seconds to come back after unlock. Bounded by ctx; concurrent
+// calls collapse into one loop.
+func (t *Tsubasa) PrewarmWake(ctx context.Context) error {
+	if !t.prewarmMu.TryLock() {
+		log.Infoln("[Tsubasa] %s wake pre-dial already running, skip", t.option.Name)
+		return nil
+	}
+	defer t.prewarmMu.Unlock()
+	t.idle.acquire()
+	defer t.idle.release()
+	t.CloseIdle()
+	start := time.Now()
+	backoffs := []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second}
+	for attempt := 1; ; attempt++ {
+		attemptCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		err := t.withRetry(attemptCtx, func() (bool, *relay.Client, error) {
+			return t.dialOnce(attemptCtx, func(*relay.Client) error { return nil })
+		})
+		cancel()
+		if err == nil {
+			log.Infoln("[Tsubasa] %s wake pre-dial ok (attempt %d, %s)", t.option.Name, attempt, time.Since(start).Round(time.Millisecond))
+			return nil
+		}
+		if ctx.Err() != nil || attempt > len(backoffs) {
+			log.Warnln("[Tsubasa] %s wake pre-dial failed after %d attempt(s), %s: %v (next user dial will retry)", t.option.Name, attempt, time.Since(start).Round(time.Millisecond), err)
+			return err
+		}
+		log.Infoln("[Tsubasa] %s wake pre-dial attempt %d failed (%v), retry in %s", t.option.Name, attempt, err, backoffs[attempt-1])
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoffs[attempt-1]):
 		}
 	}
 }

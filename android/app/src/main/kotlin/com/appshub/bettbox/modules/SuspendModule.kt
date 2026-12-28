@@ -35,6 +35,9 @@ class SuspendModule(private val context: Context) {
     private fun resume() {
         handler.removeCallbacks(suspendRunnable)
         if (isSuspended) {
+            // Keep CPU awake long enough for the core to rebuild
+            // the session even if the screen goes off again.
+            RecoveryWakeLock.hold(context)
             Core.dozeSuspend(false)
             isSuspended = false
             com.appshub.bettbox.plugins.VpnPlugin.onUpdateNetwork()

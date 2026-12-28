@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"context"
 	"errors"
 	"net"
 	"sync"
@@ -19,6 +20,13 @@ var errQuicIdle = errors.New("idle timeout")
 
 type IdleCloser interface {
 	CloseIdle()
+}
+
+// WakePrewarmer is implemented by outbounds that can proactively
+// rebuild their session on wake-up (tsubasa), so the first user dial
+// after unlock does not discover a dead NAT mapping itself.
+type WakePrewarmer interface {
+	PrewarmWake(ctx context.Context) error
 }
 
 type idleCloser struct {
@@ -189,6 +197,20 @@ func (s *SingMux) CloseIdle() {
 	if closer, ok := s.ProxyAdapter.(IdleCloser); ok {
 		closer.CloseIdle()
 	}
+}
+
+func (p *autoCloseProxyAdapter) PrewarmWake(ctx context.Context) error {
+	if prewarmer, ok := p.ProxyAdapter.(WakePrewarmer); ok {
+		return prewarmer.PrewarmWake(ctx)
+	}
+	return nil
+}
+
+func (s *SingMux) PrewarmWake(ctx context.Context) error {
+	if prewarmer, ok := s.ProxyAdapter.(WakePrewarmer); ok {
+		return prewarmer.PrewarmWake(ctx)
+	}
+	return nil
 }
 
 func (h *Hysteria2) CloseIdle() {

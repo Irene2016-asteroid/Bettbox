@@ -1,4 +1,5 @@
 export 'android.dart';
+export 'battery_prompt.dart';
 export 'app_icons.dart';
 export 'app_localizations.dart';
 export 'color.dart';

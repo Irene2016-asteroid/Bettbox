@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           $h=(Get-FileHash libclash/windows/BettboxCore.exe -Algorithm SHA256).Hash.ToLower()
-          flutter build windows --release --dart-define=CORE_SHA256=$h --dart-define=APP_ENV=pre --dart-define=APP_ASSET_SUFFIX=windows-amd64-setup.exe
+          flutter build windows --release --dart-define=CORE_SHA256=$h --dart-define=APP_ENV=stable --dart-define=APP_ASSET_SUFFIX=windows-amd64-setup.exe
       - name: Package
         shell: bash
         run: dart windows/packaging/exe/package_windows.dart --arch amd64 --env pre

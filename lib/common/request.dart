@@ -399,8 +399,9 @@ class Request {
             remoteVersion.replaceAll('v', ''),
             version,
           );
-          final hasUpdate =
-              compared > 0 || (compared == 0 && globalState.isPreRelease);
+          // Fork releases are the stable channel: same version never
+          // prompts, even if this build was made as pre.
+          final hasUpdate = compared > 0;
           if (!hasUpdate) return null;
           return {
             'tag_name': remoteVersion,

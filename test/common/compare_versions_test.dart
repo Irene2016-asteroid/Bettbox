@@ -23,14 +23,49 @@ void main() {
         greaterThan(0),
       );
     });
-    test('equal versions compare 0, build number breaks ties', () {
+    test('equal versions compare 0 regardless of v prefix and +build', () {
       expect(utils.compareVersions('1.20.7-tsubasa.4', '1.20.7-tsubasa.4'), 0);
+      // Installed .5 must not be prompted to update to .5 again.
       expect(
         utils.compareVersions(
-          '1.20.7-tsubasa.4+2026122801',
-          '1.20.7-tsubasa.4+2026122703',
+          '1.20.7-tsubasa.5+2026122802',
+          'v1.20.7-tsubasa.5',
+        ),
+        0,
+      );
+      expect(
+        utils.compareVersions(
+          'v1.20.7-tsubasa.5',
+          '1.20.7-tsubasa.5+2026122802',
+        ),
+        0,
+      );
+      expect(
+        utils.compareVersions(
+          '1.20.7-tsubasa.5+2026122899',
+          '1.20.7-tsubasa.5+2026122802',
+        ),
+        0,
+      );
+    });
+    test('next tsubasa.N still detected with v prefix and +build', () {
+      expect(
+        utils.compareVersions('v1.20.7-tsubasa.6', '1.20.7-tsubasa.5'),
+        greaterThan(0),
+      );
+      expect(
+        utils.compareVersions(
+          'v1.20.7-tsubasa.6',
+          '1.20.7-tsubasa.5+2026122802',
         ),
         greaterThan(0),
+      );
+      expect(
+        utils.compareVersions(
+          '1.20.7-tsubasa.5+2026122802',
+          'v1.20.7-tsubasa.6',
+        ),
+        lessThan(0),
       );
     });
     test('plain and pre-release tags do not throw', () {

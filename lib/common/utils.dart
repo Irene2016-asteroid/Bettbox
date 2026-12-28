@@ -303,7 +303,13 @@ class Utils {
   // (pre-release tags) compare as 0 instead of throwing.
   int compareVersions(String version1, String version2) {
     List<int> parse(String version) {
-      final core = version.split('+')[0];
+      final trimmed = version.trim();
+      final noV = trimmed.startsWith('v') || trimmed.startsWith('V')
+          ? trimmed.substring(1)
+          : trimmed;
+      // +build is packaging metadata, never a version difference:
+      // 1.20.7-tsubasa.5+2026122802 == v1.20.7-tsubasa.5.
+      final core = noV.split('+')[0];
       final dash = core.indexOf('-');
       final base = dash >= 0 ? core.substring(0, dash) : core;
       final suffix = dash >= 0 ? core.substring(dash + 1) : '';
@@ -313,10 +319,6 @@ class Utils {
       }
       final tsubasa = RegExp(r'tsubasa\.(\d+)').firstMatch(suffix);
       parts.add(tsubasa != null ? int.parse(tsubasa.group(1)!) : 0);
-      final build = version.contains('+')
-          ? int.tryParse(version.split('+')[1]) ?? 0
-          : 0;
-      parts.add(build);
       return parts;
     }
 

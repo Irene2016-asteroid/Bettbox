@@ -12,6 +12,7 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	stdlog "log"
@@ -40,6 +41,13 @@ type Tsubasa struct {
 	cancel    context.CancelFunc
 	createdAt time.Time
 	idle      *idleCloser
+	// clientDone is closed when the current client is invalidated, so a
+	// dial waiting in waitStreams wakes immediately instead of polling a
+	// dead client until the 20s timeout.
+	clientDone chan struct{}
+	// dialing counts dialOnce attempts in flight (waitStreams/open), so
+	// CloseIdle can tell a fresh handshake apart from established conns.
+	dialing int
 }
 
 type TsubasaOption struct {
@@ -236,6 +244,7 @@ func (t *Tsubasa) startLocked(ctx context.Context) (*relay.Client, error) {
 	t.client = client
 	t.cancel = cancel
 	t.createdAt = time.Now()
+	t.clientDone = make(chan struct{})
 	// Start blocks until the first session is made; run it aside so a dead
 	// server surfaces as waitStreams timeout instead of a hung DialContext.
 	// A Start error invalidates the cached client so the next dial rebuilds
@@ -266,6 +275,24 @@ func (t *Tsubasa) invalidate(client *relay.Client) {
 	t.cancel = nil
 	t.client = nil
 	t.createdAt = time.Time{}
+	if t.clientDone != nil {
+		close(t.clientDone)
+		t.clientDone = nil
+	}
+}
+
+// errClientInvalidated marks a waitStreams failure caused by the client
+// being invalidated from outside the dial (CloseIdle on suspend/resume,
+// Start error, idle expiry). It is always retryable: the session was
+// pulled away, not proven unreachable, so one rebuild is warranted even
+// for a brand-new client.
+var errClientInvalidated = errors.New("tsubasa client invalidated while dialing")
+
+// isCurrent reports whether client is still the cached session.
+func (t *Tsubasa) isCurrent(client *relay.Client) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return client != nil && t.client == client
 }
 
 // clientAge reports how long client has been the cached session.
@@ -287,52 +314,88 @@ const staleAfter = 30 * time.Second
 
 // dialOnce runs one attempt: get/create client, wait for streams, open.
 // retryable reports whether the failure looks like a dead cached session
-// (old client, or OpenStream/OpenUDP error) rather than an unreachable
-// server or a cancelled context.
-func (t *Tsubasa) dialOnce(ctx context.Context, open func(*relay.Client) error) (retryable bool, err error) {
+// (old client, externally invalidated client, or OpenStream/OpenUDP
+// error) rather than an unreachable server or a cancelled context.
+// failed is the exact client the attempt used, so withRetry invalidates
+// that pointer and never a replacement another dial already rebuilt.
+func (t *Tsubasa) dialOnce(ctx context.Context, open func(*relay.Client) error) (retryable bool, failed *relay.Client, err error) {
 	t.mu.Lock()
 	client, err := t.startLocked(ctx)
-	t.mu.Unlock()
 	if err != nil {
-		return false, err
+		t.mu.Unlock()
+		return false, nil, err
 	}
+	// Count as dialing under the same lock that published the client, so
+	// CloseIdle never sees a fresh client with dialing==0 mid-handshake.
+	t.dialing++
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.dialing--
+		t.mu.Unlock()
+	}()
 	if err := t.waitStreams(ctx, client); err != nil {
 		if ctx.Err() != nil {
-			return false, err
+			return false, client, err
 		}
-		return t.clientAge(client) > staleAfter, err
+		if errors.Is(err, errClientInvalidated) || !t.isCurrent(client) {
+			// Pulled away from outside (suspend/resume CloseIdle, Start
+			// error): retry once on a fresh client regardless of age.
+			// The age gate below is only for a plain timeout, where a
+			// fresh client means the server is simply unreachable.
+			return true, client, err
+		}
+		return t.clientAge(client) > staleAfter, client, err
 	}
 	if err := open(client); err != nil {
 		if ctx.Err() != nil {
-			return false, err
+			return false, client, err
 		}
-		return true, err
+		return true, client, err
 	}
-	return false, nil
+	return false, client, nil
 }
 
 // withRetry runs attempt, and on a dead-session failure invalidates the
 // cached client and retries exactly once. One retry per dial plus
 // pointer-checked invalidation keeps a wake-up thundering herd from turning
 // into a rebuild storm: all concurrent dials share the single replacement.
-func (t *Tsubasa) withRetry(ctx context.Context, attempt func() (bool, error)) error {
-	retryable, err := attempt()
+func (t *Tsubasa) withRetry(ctx context.Context, attempt func() (bool, *relay.Client, error)) error {
+	retryable, failed, err := attempt()
 	if err == nil || !retryable {
 		return err
 	}
-	t.mu.Lock()
-	stale := t.client
-	t.mu.Unlock()
 	log.Infoln("[Tsubasa] %s session looks dead (%v), rebuilding once", t.option.Name, err)
-	t.invalidate(stale)
-	_, err = attempt()
+	// Invalidate the client that actually failed, pointer-checked: if a
+	// concurrent dial already rebuilt the session, this is a no-op and
+	// the retry below shares that single replacement instead of killing
+	// it. Never invalidate(nil) here: that would drop whatever is
+	// current now, which may be someone else's fresh client.
+	if failed != nil {
+		t.invalidate(failed)
+	}
+	_, _, err = attempt()
 	return err
 }
 
-// waitStreams blocks until the session carries streams or ctx/timeout hits.
+// waitStreams blocks until the session carries streams or ctx/timeout
+// hits. If the client is invalidated from outside while waiting, it
+// returns errClientInvalidated immediately (via clientDone, with the
+// pointer check as fallback) instead of polling a dead client for the
+// full 20 seconds.
 func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
+	t.mu.Lock()
+	if t.client != client {
+		t.mu.Unlock()
+		return fmt.Errorf("tsubasa %s: %w", t.option.Name, errClientInvalidated)
+	}
+	done := t.clientDone
+	t.mu.Unlock()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
+		if !t.isCurrent(client) {
+			return fmt.Errorf("tsubasa %s: %w", t.option.Name, errClientInvalidated)
+		}
 		if client.StreamsAvailable() {
 			return nil
 		}
@@ -342,6 +405,8 @@ func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-done:
+			return fmt.Errorf("tsubasa %s: %w", t.option.Name, errClientInvalidated)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -350,7 +415,7 @@ func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 func (t *Tsubasa) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
 	t.idle.acquire()
 	var conn net.Conn
-	err := t.withRetry(ctx, func() (bool, error) {
+	err := t.withRetry(ctx, func() (bool, *relay.Client, error) {
 		return t.dialOnce(ctx, func(client *relay.Client) error {
 			c, err := client.OpenStream(metadata.RemoteAddress())
 			if err != nil {
@@ -373,7 +438,7 @@ func (t *Tsubasa) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
 	}
 	t.idle.acquire()
 	var flow relay.DatagramFlow
-	err := t.withRetry(ctx, func() (bool, error) {
+	err := t.withRetry(ctx, func() (bool, *relay.Client, error) {
 		return t.dialOnce(ctx, func(client *relay.Client) error {
 			fl, err := client.OpenUDP(metadata.RemoteAddress())
 			if err != nil {

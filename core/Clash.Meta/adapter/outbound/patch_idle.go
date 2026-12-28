@@ -68,14 +68,16 @@ func (c *idleCloser) expire(gen uint64) {
 	c.closeLocked()
 }
 
-// forceClose closes even with active conns. Doze suspend uses it for
-// tsubasa: streams held across a long lock screen are dead anyway (NAT
-// mapping expired while the process was frozen), and keeping the cached
-// client is exactly what made wake-up dials hang until a manual VPN toggle.
-func (c *idleCloser) forceClose() {
+// forceReset stops the idle timer and clears the opened flag even with
+// active conns, but does not run the close func. Tsubasa's CloseIdle
+// uses it and then invalidates the exact client it snapshot, so a
+// replacement another dial rebuilt in the meantime is never dropped by
+// the idle callback's invalidate(nil).
+func (c *idleCloser) forceReset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.closeLocked()
+	c.stopLocked()
+	c.opened = false
 }
 
 func (c *idleCloser) closeIdle() {
@@ -223,11 +225,38 @@ func (v *Vless) CloseIdle() {
 }
 
 func (t *Tsubasa) CloseIdle() {
-	// Force, not idle-only: see forceClose. Next dial rebuilds the session.
-	t.idle.forceClose()
-	// idleCloser only runs its close func if it saw an acquire; make sure
-	// a session created without tracked conns is dropped too.
-	t.invalidate(nil)
+	// Force-drop the cached session even with established conns: streams
+	// held across a long lock screen are dead anyway (NAT mapping
+	// expired while the process was frozen), and keeping the cached
+	// client is what made wake-up dials hang until a manual VPN toggle.
+	// Next dial rebuilds.
+	//
+	// One exception: a dial already handshaking on a fresh client (or
+	// between invalidation and rebuild, client==nil) is left alone.
+	// Suspend and resume both call CloseIdle, so the resume kick would
+	// otherwise land on the retry's fresh handshake and kill it after
+	// the single retry was already spent. A dial still waiting on an
+	// old (pre-suspend) client is not spared: invalidating it wakes
+	// waitStreams immediately with a retryable error and the dial
+	// rebuilds once, which is exactly the wake-up kick we want.
+	t.mu.Lock()
+	client := t.client
+	dialing := t.dialing
+	var age time.Duration
+	if client != nil && !t.createdAt.IsZero() {
+		age = time.Since(t.createdAt)
+	}
+	t.mu.Unlock()
+	if dialing > 0 && (client == nil || age <= staleAfter) {
+		return
+	}
+	t.idle.forceReset()
+	if client != nil {
+		// Pointer-checked: a session created without tracked conns is
+		// dropped too, but a fresh replacement rebuilt after the
+		// snapshot above is not.
+		t.invalidate(client)
+	}
 }
 
 func (t *AnyTLS) CloseIdle() {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ func fakeTsubasa(t *testing.T) (*Tsubasa, *relay.Client, *bool) {
 	out.client = client
 	out.cancel = func() { cancelled = true }
 	out.createdAt = time.Now()
+	out.clientDone = make(chan struct{})
 	return out, client, &cancelled
 }
 
@@ -50,12 +53,12 @@ func TestTsubasaCloseIdleDropsSession(t *testing.T) {
 func TestTsubasaWithRetryOnce(t *testing.T) {
 	out, client, _ := fakeTsubasa(t)
 	attempts := 0
-	err := out.withRetry(context.Background(), func() (bool, error) {
+	err := out.withRetry(context.Background(), func() (bool, *relay.Client, error) {
 		attempts++
 		if attempts == 1 {
-			return true, errors.New("dead session")
+			return true, client, errors.New("dead session")
 		}
-		return false, nil
+		return false, nil, nil
 	})
 	if err != nil || attempts != 2 {
 		t.Fatalf("retry: err=%v attempts=%d", err, attempts)
@@ -66,9 +69,9 @@ func TestTsubasaWithRetryOnce(t *testing.T) {
 
 	// Non-retryable failures are not retried.
 	attempts = 0
-	err = out.withRetry(context.Background(), func() (bool, error) {
+	err = out.withRetry(context.Background(), func() (bool, *relay.Client, error) {
 		attempts++
-		return false, errors.New("unreachable")
+		return false, nil, errors.New("unreachable")
 	})
 	if err == nil || attempts != 1 {
 		t.Fatalf("non-retryable: err=%v attempts=%d", err, attempts)
@@ -76,9 +79,9 @@ func TestTsubasaWithRetryOnce(t *testing.T) {
 
 	// Retryable twice still stops after one retry (no storm).
 	attempts = 0
-	err = out.withRetry(context.Background(), func() (bool, error) {
+	err = out.withRetry(context.Background(), func() (bool, *relay.Client, error) {
 		attempts++
-		return true, errors.New("still dead")
+		return true, nil, errors.New("still dead")
 	})
 	if err == nil || attempts != 2 {
 		t.Fatalf("retry cap: err=%v attempts=%d", err, attempts)
@@ -131,4 +134,208 @@ func TestNewTsubasaValidation(t *testing.T) {
 			t.Fatalf("invalid option accepted: %+v", o)
 		}
 	}
+}
+
+// waitDialing blocks until dialOnce has registered itself as dialing.
+func waitDialing(t *testing.T, out *Tsubasa) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		out.mu.Lock()
+		d := out.dialing
+		out.mu.Unlock()
+		if d > 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("dialOnce never registered as dialing")
+}
+
+type dialResult struct {
+	retryable bool
+	failed    *relay.Client
+	err       error
+}
+
+func dialAsync(out *Tsubasa) chan dialResult {
+	ch := make(chan dialResult, 1)
+	go func() {
+		retryable, failed, err := out.dialOnce(context.Background(), func(*relay.Client) error {
+			return errors.New("open must not be reached")
+		})
+		ch <- dialResult{retryable, failed, err}
+	}()
+	return ch
+}
+
+func recvDial(t *testing.T, ch chan dialResult) dialResult {
+	t.Helper()
+	select {
+	case r := <-ch:
+		return r
+	case <-time.After(2 * time.Second):
+		t.Fatal("dial did not return within 2s (dead-client wait?)")
+		return dialResult{}
+	}
+}
+
+// Invalidate during waitStreams must return immediately with the
+// retryable sentinel, not after the 20s session timeout.
+func TestTsubasaWaitStreamsInvalidatedReturnsImmediately(t *testing.T) {
+	out, client, _ := fakeTsubasa(t)
+	errCh := make(chan error, 1)
+	go func() { errCh <- out.waitStreams(context.Background(), client) }()
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	out.invalidate(client)
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, errClientInvalidated) {
+			t.Fatalf("waitStreams err = %v, want errClientInvalidated", err)
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Fatal("waitStreams did not return immediately after invalidate")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waitStreams stuck after invalidate")
+	}
+	// Already-invalidated client: immediate error, no polling.
+	if err := out.waitStreams(context.Background(), client); !errors.Is(err, errClientInvalidated) {
+		t.Fatalf("waitStreams on dead client = %v, want errClientInvalidated", err)
+	}
+}
+
+// A fresh client killed from outside mid-handshake is retryable even
+// though it is far younger than staleAfter (the .4 age gate made this a
+// hard 20s timeout with no retry).
+func TestTsubasaDialOnceExternalInvalidateRetryable(t *testing.T) {
+	out, client, _ := fakeTsubasa(t)
+	ch := dialAsync(out)
+	waitDialing(t, out)
+	out.invalidate(client)
+	r := recvDial(t, ch)
+	if !r.retryable || r.failed != client || !errors.Is(r.err, errClientInvalidated) {
+		t.Fatalf("dialOnce = %+v, want retryable invalidated on the same client", r)
+	}
+}
+
+// CloseIdle (suspend/resume) landing during a fresh handshake must not
+// kill the client being built: the resume kick otherwise spends the
+// dial's single retry and then kills the replacement too.
+func TestTsubasaCloseIdleSparesFreshHandshake(t *testing.T) {
+	out, client, cancelled := fakeTsubasa(t)
+	ch := dialAsync(out)
+	waitDialing(t, out)
+	out.CloseIdle()
+	if out.client != client || *cancelled {
+		t.Fatal("CloseIdle killed a fresh in-flight handshake")
+	}
+	out.invalidate(client) // unblock the dial
+	r := recvDial(t, ch)
+	if !r.retryable || !errors.Is(r.err, errClientInvalidated) {
+		t.Fatalf("dial after invalidate = %+v", r)
+	}
+}
+
+// A dial still waiting on an old pre-suspend client is not spared:
+// CloseIdle forces it out and the dial gets an immediate retryable
+// error so withRetry rebuilds once (the wake-up kick).
+func TestTsubasaCloseIdleForcesOldDialingClient(t *testing.T) {
+	out, client, cancelled := fakeTsubasa(t)
+	out.createdAt = time.Now().Add(-2 * time.Minute)
+	ch := dialAsync(out)
+	waitDialing(t, out)
+	out.CloseIdle()
+	if out.client != nil || !*cancelled {
+		t.Fatal("CloseIdle did not force-drop the old dialing client")
+	}
+	r := recvDial(t, ch)
+	if !r.retryable || r.failed != client || !errors.Is(r.err, errClientInvalidated) {
+		t.Fatalf("dial after CloseIdle = %+v, want retryable invalidated", r)
+	}
+}
+
+// withRetry must invalidate the client that failed, not whatever is
+// current when it runs: a concurrent dial may already have rebuilt.
+func TestTsubasaWithRetryDoesNotKillReplacement(t *testing.T) {
+	out, client, _ := fakeTsubasa(t)
+	replacement := relay.NewPacketClient(newNoopPacketIO(), nil, relay.Config{}, time.Second)
+	replacementCancelled := false
+	attempts := 0
+	err := out.withRetry(context.Background(), func() (bool, *relay.Client, error) {
+		attempts++
+		if attempts == 1 {
+			// Simulate a concurrent dial rebuilding before withRetry
+			// gets to invalidate the failed client.
+			out.mu.Lock()
+			out.client = replacement
+			out.cancel = func() { replacementCancelled = true }
+			out.createdAt = time.Now()
+			out.clientDone = make(chan struct{})
+			out.mu.Unlock()
+			return true, client, errors.New("dead session")
+		}
+		return false, replacement, nil
+	})
+	if err != nil || attempts != 2 {
+		t.Fatalf("withRetry: err=%v attempts=%d", err, attempts)
+	}
+	if out.client != replacement || replacementCancelled {
+		t.Fatal("withRetry killed the replacement client rebuilt by a concurrent dial")
+	}
+}
+
+// Many dials failing on the same dead client at once (wake-up herd)
+// must collapse into one invalidation and one shared replacement.
+func TestTsubasaConcurrentFailureRebuildsOnce(t *testing.T) {
+	// Silent UDP endpoint so startLocked's Start goroutine stays in
+	// handshake instead of erroring and invalidating mid-test.
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	out, client, _ := fakeTsubasa(t)
+	out.option.Port = udp.LocalAddr().(*net.UDPAddr).Port
+	var cancels atomic.Int32
+	out.cancel = func() { cancels.Add(1) }
+
+	const n = 16
+	rebuilt := make([]*relay.Client, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			attempts := 0
+			_ = out.withRetry(context.Background(), func() (bool, *relay.Client, error) {
+				attempts++
+				if attempts == 1 {
+					return true, client, errors.New("dead session")
+				}
+				out.mu.Lock()
+				c, err := out.startLocked(context.Background())
+				out.mu.Unlock()
+				if err != nil {
+					return false, nil, err
+				}
+				rebuilt[i] = c
+				return false, c, nil
+			})
+		}()
+	}
+	wg.Wait()
+	if got := cancels.Load(); got != 1 {
+		t.Fatalf("old client cancelled %d times, want exactly 1", got)
+	}
+	for i, c := range rebuilt {
+		if c == nil || c == client {
+			t.Fatalf("goroutine %d got no fresh client", i)
+		}
+		if c != rebuilt[0] {
+			t.Fatalf("goroutine %d got a different replacement: rebuild storm", i)
+		}
+	}
+	out.invalidate(nil)
 }

@@ -119,11 +119,12 @@ open "\$3"
     final target = File(join(dir.path, name));
     if (target.existsSync()) return target;
 
+    final assetUrl = await _resolveAssetUrl(tagName, name);
     final expected = await _fetchChecksum(tagName, name);
     final part = File('${target.path}.part');
     final offset = part.existsSync() ? part.lengthSync() : 0;
     final response = await _dio.get<ResponseBody>(
-      _url(tagName, name),
+      assetUrl,
       cancelToken: cancelToken,
       options: Options(
         responseType: ResponseType.stream,
@@ -157,7 +158,7 @@ open "\$3"
     final actual = await Isolate.run(
       () async => (await sha256.bind(File(path).openRead()).first).toString(),
     );
-    if (actual != expected) {
+    if (expected != null && actual != expected) {
       await part.delete();
       throw 'Update checksum mismatch: $name';
     }
@@ -197,13 +198,72 @@ open "\$3"
     return response.data ?? '';
   }
 
-  Future<String> _fetchChecksum(String tagName, String name) async {
-    final checksum = parseChecksum(
-      await _fetchText(tagName, _checksumsName),
-      name,
-    );
-    if (checksum == null) throw 'Update checksum not found: $name';
-    return checksum;
+  Future<String?> _fetchChecksum(String tagName, String name) async {
+    try {
+      final checksum = parseChecksum(
+        await _fetchText(tagName, _checksumsName),
+        name,
+      );
+      if (checksum == null) {
+        commonPrint.warn(
+          'No checksum entry for $name in $_checksumsName ($tagName), '
+          'downloading without checksum verification',
+          module: 'Updater',
+        );
+      }
+      return checksum;
+    } catch (e) {
+      // Releases before tsubasa.7 shipped no sha256sums.txt; a 404 here
+      // must not block the update download itself.
+      commonPrint.warn(
+        'Fetch $_checksumsName failed for $tagName: $e, '
+        'downloading without checksum verification',
+        module: 'Updater',
+      );
+      return null;
+    }
+  }
+
+  /// Pick the download URL for [suffix] from a GitHub Release assets list.
+  /// Matches by platform/arch suffix so asset naming changes do not break
+  /// in-app updates. Returns null when nothing matches.
+  static String? pickAssetUrl(List<dynamic> assets, String suffix) {
+    for (final asset in assets) {
+      if (asset is! Map) continue;
+      final name = asset['name'];
+      final url = asset['browser_download_url'];
+      if (name is String && url is String && name.endsWith('-$suffix')) {
+        return url;
+      }
+    }
+    return null;
+  }
+
+  Future<String> _resolveAssetUrl(String tagName, String name) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        'https://api.github.com/repos/$repository/releases/tags/$tagName',
+        options: Options(headers: {'Accept': 'application/vnd.github+json'}),
+      );
+      final data = response.data;
+      final assets = data is Map ? data['assets'] : null;
+      if (assets is List) {
+        final url = pickAssetUrl(assets, _assetSuffix);
+        if (url != null) return url;
+        commonPrint.warn(
+          'No asset matching suffix $_assetSuffix in $tagName assets '
+          '(${assets.length} assets), falling back to constructed URL',
+          module: 'Updater',
+        );
+      }
+    } catch (e) {
+      commonPrint.warn(
+        'Resolve release asset failed for $tagName: $e, '
+        'falling back to constructed URL',
+        module: 'Updater',
+      );
+    }
+    return _url(tagName, name);
   }
 
   static String? parseChecksum(String content, String name) {

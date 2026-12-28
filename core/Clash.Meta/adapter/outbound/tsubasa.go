@@ -35,9 +35,11 @@ type Tsubasa struct {
 	*Base
 	option *TsubasaOption
 
-	mu     sync.Mutex
-	client *relay.Client
-	cancel context.CancelFunc
+	mu        sync.Mutex
+	client    *relay.Client
+	cancel    context.CancelFunc
+	createdAt time.Time
+	idle      *idleCloser
 }
 
 type TsubasaOption struct {
@@ -231,16 +233,100 @@ func (t *Tsubasa) startLocked(ctx context.Context) (*relay.Client, error) {
 
 	client := relay.NewPacketClient(newNoopPacketIO(), []*net.UDPAddr{server}, cfg, 15*time.Second)
 	runCtx, cancel := context.WithCancel(context.Background())
+	t.client = client
+	t.cancel = cancel
+	t.createdAt = time.Now()
 	// Start blocks until the first session is made; run it aside so a dead
 	// server surfaces as waitStreams timeout instead of a hung DialContext.
+	// A Start error invalidates the cached client so the next dial rebuilds
+	// instead of reusing a dead session forever (lock-screen/Doze freeze).
 	go func() {
 		if err := client.Start(runCtx); err != nil {
 			log.Warnln("[Tsubasa] %s start: %v", opt.Name, err)
+			t.invalidate(client)
 		}
 	}()
-	t.client = client
-	t.cancel = cancel
 	return client, nil
+}
+
+// invalidate drops client from the cache if it is still the current one and
+// cancels its run context. Pointer comparison makes concurrent invalidations
+// (many dials failing at once, Start error racing a retry) collapse into a
+// single teardown; the next dial creates exactly one replacement because
+// startLocked runs under t.mu.
+func (t *Tsubasa) invalidate(client *relay.Client) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if client != nil && t.client != client {
+		return
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.cancel = nil
+	t.client = nil
+	t.createdAt = time.Time{}
+}
+
+// clientAge reports how long client has been the cached session.
+func (t *Tsubasa) clientAge(client *relay.Client) time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.client != client || t.createdAt.IsZero() {
+		return 0
+	}
+	return time.Since(t.createdAt)
+}
+
+// staleAfter is how old a cached client must be before a waitStreams timeout
+// is treated as a dead session worth one rebuild-and-retry. A fresh client
+// timing out means the server is unreachable; retrying would just double the
+// wait. An old client timing out is the lock-screen case: NAT mapping gone,
+// session silently dead, StreamsAvailable still true.
+const staleAfter = 30 * time.Second
+
+// dialOnce runs one attempt: get/create client, wait for streams, open.
+// retryable reports whether the failure looks like a dead cached session
+// (old client, or OpenStream/OpenUDP error) rather than an unreachable
+// server or a cancelled context.
+func (t *Tsubasa) dialOnce(ctx context.Context, open func(*relay.Client) error) (retryable bool, err error) {
+	t.mu.Lock()
+	client, err := t.startLocked(ctx)
+	t.mu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	if err := t.waitStreams(ctx, client); err != nil {
+		if ctx.Err() != nil {
+			return false, err
+		}
+		return t.clientAge(client) > staleAfter, err
+	}
+	if err := open(client); err != nil {
+		if ctx.Err() != nil {
+			return false, err
+		}
+		return true, err
+	}
+	return false, nil
+}
+
+// withRetry runs attempt, and on a dead-session failure invalidates the
+// cached client and retries exactly once. One retry per dial plus
+// pointer-checked invalidation keeps a wake-up thundering herd from turning
+// into a rebuild storm: all concurrent dials share the single replacement.
+func (t *Tsubasa) withRetry(ctx context.Context, attempt func() (bool, error)) error {
+	retryable, err := attempt()
+	if err == nil || !retryable {
+		return err
+	}
+	t.mu.Lock()
+	stale := t.client
+	t.mu.Unlock()
+	log.Infoln("[Tsubasa] %s session looks dead (%v), rebuilding once", t.option.Name, err)
+	t.invalidate(stale)
+	_, err = attempt()
+	return err
 }
 
 // waitStreams blocks until the session carries streams or ctx/timeout hits.
@@ -262,40 +348,47 @@ func (t *Tsubasa) waitStreams(ctx context.Context, client *relay.Client) error {
 }
 
 func (t *Tsubasa) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
-	t.mu.Lock()
-	client, err := t.startLocked(ctx)
-	t.mu.Unlock()
+	t.idle.acquire()
+	var conn net.Conn
+	err := t.withRetry(ctx, func() (bool, error) {
+		return t.dialOnce(ctx, func(client *relay.Client) error {
+			c, err := client.OpenStream(metadata.RemoteAddress())
+			if err != nil {
+				return fmt.Errorf("tsubasa %s: 打开到 %s 的流失败: %w", t.option.Name, metadata.RemoteAddress(), err)
+			}
+			conn = c
+			return nil
+		})
+	})
 	if err != nil {
+		t.idle.release()
 		return nil, err
 	}
-	if err := t.waitStreams(ctx, client); err != nil {
-		return nil, err
-	}
-	conn, err := client.OpenStream(metadata.RemoteAddress())
-	if err != nil {
-		return nil, fmt.Errorf("tsubasa %s: 打开到 %s 的流失败: %w", t.option.Name, metadata.RemoteAddress(), err)
-	}
-	return NewConn(conn, t), nil
+	return NewConn(t.idle.trackConn(conn), t), nil
 }
 
 func (t *Tsubasa) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
 	if err := t.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
-	t.mu.Lock()
-	client, err := t.startLocked(ctx)
-	t.mu.Unlock()
+	t.idle.acquire()
+	var flow relay.DatagramFlow
+	err := t.withRetry(ctx, func() (bool, error) {
+		return t.dialOnce(ctx, func(client *relay.Client) error {
+			fl, err := client.OpenUDP(metadata.RemoteAddress())
+			if err != nil {
+				return fmt.Errorf("tsubasa %s: 打开到 %s 的 UDP 流失败: %w", t.option.Name, metadata.RemoteAddress(), err)
+			}
+			flow = fl
+			return nil
+		})
+	})
 	if err != nil {
+		t.idle.release()
 		return nil, err
 	}
-	if err := t.waitStreams(ctx, client); err != nil {
-		return nil, err
-	}
-	flow, err := client.OpenUDP(metadata.RemoteAddress())
-	if err != nil {
-		return nil, fmt.Errorf("tsubasa %s: 打开到 %s 的 UDP 流失败: %w", t.option.Name, metadata.RemoteAddress(), err)
-	}
-	return NewPacketConn(&tsubasaPacketConn{flow: flow, remote: metadata.UDPAddr()}, t), nil
+	pc := &tsubasaPacketConn{flow: flow, remote: metadata.UDPAddr()}
+	return NewPacketConn(t.idle.trackPacketConn(pc), t), nil
 }
 
 type tsubasaPacketConn struct {
@@ -325,13 +418,7 @@ func (p *tsubasaPacketConn) SetReadDeadline(t time.Time) error  { return p.flow.
 func (p *tsubasaPacketConn) SetWriteDeadline(t time.Time) error { return nil }
 
 func (t *Tsubasa) Close() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.cancel != nil {
-		t.cancel()
-		t.cancel = nil
-		t.client = nil
-	}
+	t.invalidate(nil)
 	return nil
 }
 
@@ -390,7 +477,7 @@ func NewTsubasa(option TsubasaOption) (*Tsubasa, error) {
 		}
 	}
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
-	return &Tsubasa{
+	t := &Tsubasa{
 		Base: NewBase(BaseOption{
 			Name:         option.Name,
 			Addr:         addr,
@@ -404,5 +491,10 @@ func NewTsubasa(option TsubasaOption) (*Tsubasa, error) {
 			Prefer:       option.IPVersion,
 		}),
 		option: &option,
-	}, nil
+	}
+	// Idle expiry (no open conns for quicIdleTimeout, same as the QUIC
+	// outbounds) tears the session down so a later dial starts fresh
+	// instead of trusting a NAT mapping that may already be gone.
+	t.idle = newIdleCloser(quicIdleTimeout, func() { t.invalidate(nil) })
+	return t, nil
 }

@@ -1216,6 +1216,12 @@ func handleSuspend(mode int) bool {
 			}
 		} else if prevMode == 2 {
 			resumeHealthChecks()
+			// Wake-up kick: if the process was frozen before the doze
+			// suspend callback ran, sessions (tsubasa above all) may
+			// still hold dead NAT mappings. Closing idle outbounds
+			// here forces the next dial to rebuild; for outbounds
+			// already closed at suspend this is a no-op.
+			closeIdleOutbounds(tunnel.Proxies(), tunnel.Providers())
 		}
 
 	default:

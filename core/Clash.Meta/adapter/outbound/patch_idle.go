@@ -68,6 +68,16 @@ func (c *idleCloser) expire(gen uint64) {
 	c.closeLocked()
 }
 
+// forceClose closes even with active conns. Doze suspend uses it for
+// tsubasa: streams held across a long lock screen are dead anyway (NAT
+// mapping expired while the process was frozen), and keeping the cached
+// client is exactly what made wake-up dials hang until a manual VPN toggle.
+func (c *idleCloser) forceClose() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closeLocked()
+}
+
 func (c *idleCloser) closeIdle() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -210,6 +220,14 @@ func (v *Vless) CloseIdle() {
 	if v.xhttpClient != nil {
 		v.xhttpClient.CloseIdle()
 	}
+}
+
+func (t *Tsubasa) CloseIdle() {
+	// Force, not idle-only: see forceClose. Next dial rebuilds the session.
+	t.idle.forceClose()
+	// idleCloser only runs its close func if it saw an acquire; make sure
+	// a session created without tracked conns is dropped too.
+	t.invalidate(nil)
 }
 
 func (t *AnyTLS) CloseIdle() {

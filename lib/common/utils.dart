@@ -296,27 +296,36 @@ class Utils {
     return brightness == Brightness.dark ? darkPath : lightPath;
   }
 
+  // Compares dotted versions, including this fork's "-tsubasa.N" suffix:
+  // 1.20.7-tsubasa.4 > 1.20.7-tsubasa.3, and an upstream bump
+  // (1.20.8-tsubasa.1) beats any 1.20.7-tsubasa.N. A plain upstream
+  // version without the suffix counts as tsubasa.0. Non-numeric segments
+  // (pre-release tags) compare as 0 instead of throwing.
   int compareVersions(String version1, String version2) {
-    List<String> v1 = version1.split('+')[0].split('.');
-    List<String> v2 = version2.split('+')[0].split('.');
-    int major1 = int.parse(v1[0]);
-    int major2 = int.parse(v2[0]);
-    if (major1 != major2) {
-      return major1.compareTo(major2);
+    List<int> parse(String version) {
+      final core = version.split('+')[0];
+      final dash = core.indexOf('-');
+      final base = dash >= 0 ? core.substring(0, dash) : core;
+      final suffix = dash >= 0 ? core.substring(dash + 1) : '';
+      final parts = base.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+      while (parts.length < 3) {
+        parts.add(0);
+      }
+      final tsubasa = RegExp(r'tsubasa\.(\d+)').firstMatch(suffix);
+      parts.add(tsubasa != null ? int.parse(tsubasa.group(1)!) : 0);
+      final build = version.contains('+')
+          ? int.tryParse(version.split('+')[1]) ?? 0
+          : 0;
+      parts.add(build);
+      return parts;
     }
-    int minor1 = v1.length > 1 ? int.parse(v1[1]) : 0;
-    int minor2 = v2.length > 1 ? int.parse(v2[1]) : 0;
-    if (minor1 != minor2) {
-      return minor1.compareTo(minor2);
+
+    final v1 = parse(version1);
+    final v2 = parse(version2);
+    for (var i = 0; i < v1.length; i++) {
+      if (v1[i] != v2[i]) return v1[i].compareTo(v2[i]);
     }
-    int patch1 = v1.length > 2 ? int.parse(v1[2]) : 0;
-    int patch2 = v2.length > 2 ? int.parse(v2[2]) : 0;
-    if (patch1 != patch2) {
-      return patch1.compareTo(patch2);
-    }
-    int build1 = version1.contains('+') ? int.parse(version1.split('+')[1]) : 0;
-    int build2 = version2.contains('+') ? int.parse(version2.split('+')[1]) : 0;
-    return build1.compareTo(build2);
+    return 0;
   }
 
   final Map<String, String> _pinyinCache = {};

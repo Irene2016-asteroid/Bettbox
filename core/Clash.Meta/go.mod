@@ -4,7 +4,7 @@ go 1.27.5
 
 // lastest version compatible with golang1.20
 require (
-	github.com/AFK-in-RL/tsubasa v1.313.43
+	github.com/AFK-in-RL/tsubasa v1.313.70
 	github.com/bahlo/generic-list-go v0.2.0
 	github.com/coreos/go-iptables v0.8.0
 	github.com/dlclark/regexp2 v1.12.0

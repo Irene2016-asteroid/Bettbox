@@ -506,6 +506,17 @@ func (t *Tsubasa) PrewarmWake(ctx context.Context) error {
 	}
 }
 
+// DialContext deliberately stays on OpenStream even though relay 313.43
+// adds OpenNamed (first-visit pre-connect). That API is for a TUN client
+// that sees a DNS query before its answer: it tells the server which
+// resolver it asked so the server can connect a round trip early. A
+// mihomo outbound runs after DNS: under fake-ip metadata.Host already
+// carries the domain (RemoteAddress prefers Host over the fake DstIP),
+// and OpenStream hands that name to the server, which resolves it there
+// (relay dialTarget) -- there is no client DNS round trip left to save.
+// OpenNamed would only force a hardcoded resolver, IPv4/public addresses
+// only, and a deferred NoAddress failure on first Read, bypassing
+// mihomo DNS policy (hosts, nameserver-policy, DoH). Not wired.
 func (t *Tsubasa) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
 	t.idle.acquire()
 	var conn net.Conn

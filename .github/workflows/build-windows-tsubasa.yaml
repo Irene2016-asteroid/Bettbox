@@ -1,6 +1,8 @@
 name: build-windows-tsubasa
 on:
   workflow_dispatch:
+  push:
+    branches: [nep/tsubasa-outbound]
 jobs:
   windows:
     runs-on: windows-2022

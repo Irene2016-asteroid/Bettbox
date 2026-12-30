@@ -413,9 +413,6 @@ class CommonScaffoldState extends State<CommonScaffold> {
     return DesktopBackShortcutWrapper(
       child: Consumer(
         builder: (context, ref, _) {
-          final isSolid =
-              ref.watch(isMobileViewProvider) &&
-              WallpaperScope.opacityOf(context) == null;
           final actionStyle = ref.watch(
             themeSettingProvider.select((state) => state.actionStyle),
           );
@@ -423,9 +420,7 @@ class CommonScaffoldState extends State<CommonScaffold> {
             appBar: _buildAppBar(actionStyle),
             body: body,
             resizeToAvoidBottomInset: true,
-            backgroundColor:
-                widget.backgroundColor ??
-                (isSolid ? context.colorScheme.pageColor : Colors.transparent),
+            backgroundColor: widget.backgroundColor ?? Colors.transparent,
             floatingActionButton:
                 widget.floatingActionButton ??
                 ValueListenableBuilder<Widget?>(
@@ -501,12 +496,7 @@ class _ScrollEdgeFadeState extends ConsumerState<_ScrollEdgeFade> {
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        widget.backgroundColor ??
-        (ref.watch(isMobileViewProvider) &&
-                WallpaperScope.opacityOf(context) == null
-            ? context.colorScheme.pageColor
-            : null);
+    final color = widget.backgroundColor;
     final opaque = color != null && color.a == 1;
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (notification) => _handleScroll(

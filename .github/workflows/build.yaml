@@ -6,9 +6,10 @@ on:
       - 'v*'
 
 env:
-  IS_STABLE: ${{ !contains(github.ref, '-') }}
-  IS_PRERELEASE: ${{ contains(github.ref_name, 'pre') }}
-  SHOULD_RELEASE: ${{ !contains(github.ref, '-') || contains(github.ref_name, 'pre') }}
+  # Fork versioning: v1.20.7-tsubasa.N is a stable release; only -pre/-test tags are not.
+  IS_STABLE: ${{ !contains(github.ref_name, '-pre') && !contains(github.ref_name, '-test') }}
+  IS_PRERELEASE: ${{ contains(github.ref_name, '-pre') }}
+  SHOULD_RELEASE: ${{ !contains(github.ref_name, '-test') }}
   GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   SENTRY_BACKEND: none
@@ -30,95 +31,10 @@ jobs:
           - platform: android
             os: ubuntu-24.04
             arch: arm64
-          - platform: android
-            os: ubuntu-24.04
-            arch: amd64
-          - platform: android
-            os: ubuntu-24.04
-            arch: arm
-          - platform: android
-            os: ubuntu-24.04
-            arch: universal
-          - platform: android
-            os: ubuntu-24.04
-            arch: arm64
-            standard: true
-          - platform: android
-            os: ubuntu-24.04
-            arch: amd64
-            standard: true
-          - platform: android
-            os: ubuntu-24.04
-            arch: arm
-            standard: true
-          - platform: android
-            os: ubuntu-24.04
-            arch: universal
-            standard: true
           - platform: windows
             os: windows-2022
             arch: amd64
             sign: true
-          - platform: windows
-            os: windows-11-arm
-            arch: arm64
-            sign: true
-          - platform: windows
-            os: windows-2022
-            arch: amd64
-            compatible: true
-          - platform: windows
-            os: windows-2022
-            arch: amd64
-            standard: true
-            sign: true
-          - platform: windows
-            os: windows-11-arm
-            arch: arm64
-            standard: true
-          - platform: windows
-            os: windows-2022
-            arch: amd64
-            compatible: true
-            standard: true
-          - platform: macos
-            os: macos-26
-            arch: arm64
-          - platform: macos
-            os: macos-26
-            arch: amd64
-          - platform: macos
-            os: macos-26
-            arch: arm64
-            standard: true
-          - platform: macos
-            os: macos-26
-            arch: amd64
-            standard: true
-          - platform: linux
-            os: ubuntu-22.04
-            arch: amd64
-          - platform: linux
-            os: ubuntu-24.04-arm
-            arch: arm64
-          - platform: linux
-            os: ubuntu-22.04
-            arch: amd64
-            compatible: true
-          - platform: linux
-            os: ubuntu-22.04
-            arch: amd64
-            standard: true
-          - platform: linux
-            os: ubuntu-24.04-arm
-            arch: arm64
-            standard: true
-          - platform: linux
-            os: ubuntu-22.04
-            arch: amd64
-            compatible: true
-            standard: true
-
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -214,8 +130,7 @@ jobs:
       - name: Setup Golang
         uses: actions/setup-go@v6
         with:
-          go-download-base-url: 'https://github.com/MetaCubeX/go/releases/download/build'
-          go-version: '1.26'
+          go-version: '1.27.5'
           cache-dependency-path: core/go.sum
 
       - name: Select Xcode (macOS)
@@ -482,6 +397,13 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: 'build/windows/${{ matrix.arch == ''arm64'' && ''arm64'' || ''x64'' }}/runner/Release'
 
+      - name: Bundle licenses (Windows portable)
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          cp LICENSE NOTICE.md build/windows/x64/runner/Release/
+          cp -r LICENSES build/windows/x64/runner/Release/
+
       - name: Package Windows Application
         if: matrix.platform == 'windows'
         shell: bash
@@ -599,7 +521,8 @@ jobs:
           overwrite: true
 
   upload:
-    permissions: write-all
+    permissions:
+      contents: write
     needs: [ build ]
     runs-on: ubuntu-latest
     steps:
@@ -626,16 +549,10 @@ jobs:
 
       - name: Generate release.md
         run: |
-          printf '%s\n' "- Fixes and improvements" "- Recommended version update" > release.md
-
-      - name: Patch release.md
-        run: |
-          version=$(echo "${{ github.ref_name }}" | sed 's/^v//')
-          base_version=$(echo "$version" | sed 's/-pre[0-9]*//')
-          if [ "${{ env.IS_PRERELEASE }}" == "true" ]; then
-            sed -e "s|BASE_VERSION|$base_version|g" -e "s|VERSION|$version|g" ./.github/release_template_pre.md >> release.md
+          if [ -f RELEASE_NOTES.md ]; then
+            cp RELEASE_NOTES.md release.md
           else
-            sed -e "s|BASE_VERSION|$base_version|g" -e "s|VERSION|$version|g" ./.github/release_template.md >> release.md
+            printf '%s\n' "- Fixes and improvements" "- Recommended version update" > release.md
           fi
 
       - name: Detect existing release
@@ -658,18 +575,3 @@ jobs:
           body_path: './release.md'
           prerelease: ${{ env.IS_PRERELEASE == 'true' }}
 
-      - name: Dispatch AUR update
-        if: ${{ env.SHOULD_RELEASE == 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.AUR_UPDATER_TOKEN }}
-          REPO: ${{ vars.AUR_UPDATER_REPO || 'VillagerTom/bettbox-aur-updater' }}
-          FORCE: ${{ steps.release.outputs.exists }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::AUR_UPDATER_TOKEN is not set, skipping AUR update"
-            exit 0
-          fi
-          gh api -X POST "repos/$REPO/dispatches" \
-            -f event_type=bettbox-release \
-            -F "client_payload[force]=$FORCE"

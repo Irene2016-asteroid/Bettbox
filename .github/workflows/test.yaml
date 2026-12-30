@@ -1,0 +1,38 @@
+name: test
+
+on:
+  push:
+    branches:
+      - nep/tsubasa-outbound
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: |
+            core/go.sum
+            core/Clash.Meta/go.sum
+
+      - name: Test tsubasa outbound and link conversion
+        working-directory: core/Clash.Meta
+        run: |
+          go vet ./adapter/outbound/ ./common/convert/
+          go test ./adapter/outbound/ -run 'Tsubasa|PathsAllDead|PrewarmWake' -count=1
+          go test ./common/convert/ -run 'Tsubasa' -count=1
+
+      - name: Test profile import and wake heal
+        working-directory: core
+        run: |
+          go test ./profile/ -run 'Tsubasa|LinkList|Mixed|ValidConfig' -count=1
+          go test . -run 'Wake|ClockGap|ScreenState' -count=1

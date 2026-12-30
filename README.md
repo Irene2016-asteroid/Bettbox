@@ -30,7 +30,7 @@
 
 Android arm64（包名 `com.nep.bettbox.tsubasa`，与官方版可共存，可覆盖升级本 fork 旧版）：
 
-**[Releases](https://github.com/MechanicF/Bettbox/releases)** —— 最新版见 Releases（v1.20.7-tsubasa.12 起）
+**[Releases](https://github.com/MechanicF/Bettbox/releases)** —— 最新版见 Releases（v1.20.7-tsubasa.13 起）
 
 ## 一键安装 tsubasa 服务端
 

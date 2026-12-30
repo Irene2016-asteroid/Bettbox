@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:bett_box/common/common.dart';
 import 'package:bett_box/enum/enum.dart';
@@ -213,8 +214,12 @@ class _GoogleBottomNavBarState extends ConsumerState<GoogleBottomNavBar>
     final onSurfaceVariantColor = colorScheme.onSurfaceVariant;
 
     final opacity = WallpaperBackdrop.navBarOpacityOf(context);
-    final navColor = navBarBodyColor(colorScheme)
-        .withValues(alpha: opacity ?? 0.96);
+    final useGlassBar = opacity == null;
+    final navColor = useGlassBar
+        ? (isLight
+              ? Colors.white.withValues(alpha: 0.62)
+              : const Color(0xFF161E2B).withValues(alpha: 0.64))
+        : navBarBodyColor(colorScheme).withValues(alpha: opacity);
     final shadowStrength = isLight ? 1.0 : 3.0;
 
     const itemTextStyle = TextStyle(
@@ -405,17 +410,36 @@ class _GoogleBottomNavBarState extends ConsumerState<GoogleBottomNavBar>
                     ),
                     child: WallpaperPatch(
                       radius: barHeight / 2,
-                      child: Container(
-                        height: barHeight,
-                        decoration: ShapeDecoration(
-                          color: navColor,
-                          shape: barShape.copyWith(
-                            side: opacity == null || opacity == 1
-                                ? const BorderSide(color: Colors.transparent)
-                                : WallpaperScope.borderSideOf(colorScheme),
-                          ),
-                        ),
-                        child: Stack(
+                      child: Builder(
+                        builder: (context) {
+                          final barContainer = Container(
+                            height: barHeight,
+                            decoration: ShapeDecoration(
+                              color: navColor,
+                              shape: barShape.copyWith(
+                                side: useGlassBar
+                                    ? BorderSide(
+                                        color: isLight
+                                            ? Colors.white.withValues(
+                                                alpha: 0.92,
+                                              )
+                                            : Colors.white.withValues(
+                                                alpha: 0.18,
+                                              ),
+                                        width: 0.9,
+                                        strokeAlign:
+                                            BorderSide.strokeAlignInside,
+                                      )
+                                    : (opacity == 1
+                                          ? const BorderSide(
+                                              color: Colors.transparent,
+                                            )
+                                          : WallpaperScope.borderSideOf(
+                                              colorScheme,
+                                            )),
+                              ),
+                            ),
+                            child: Stack(
                           alignment: Alignment.centerLeft,
                           children: [
                             if (count > 0)
@@ -583,6 +607,16 @@ class _GoogleBottomNavBarState extends ConsumerState<GoogleBottomNavBar>
                             ),
                           ],
                         ),
+                      );
+                          if (!useGlassBar) return barContainer;
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(barHeight / 2),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                              child: barContainer,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),

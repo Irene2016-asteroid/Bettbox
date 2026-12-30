@@ -36,7 +36,7 @@ tsubasa://你的密码@server.example.com:15300?obfs=tls&ip=10.9.0.0/24#Tokyo
 - **深链唤起**：在浏览器/其它 App 点 `tsubasa://...` 链接会唤起本 App，确认后导入为节点
   （确认框只显示节点名与服务器，不显示带密码的完整链接）。
 
-tsubasa 内核版本：v313.05（Go module v1.313.5），与 310/312 世代服务端互通，旧服务端无需同步升级。
+tsubasa 内核版本：v313.71（Go module v1.313.71），与 310/312/313 世代服务端互通，旧服务端无需同步升级。
 
 参数说明：`obfs=tls` 开 TLS 前缀混淆，`obfs=none`/不写为关（链接语义，与 YAML 里
 `obfs: none` 表示开随机前缀不同，导入时已正确映射）；`look=quic&sni=站点名` 为 QUIC 伪装；
@@ -72,6 +72,6 @@ tsubasa 内核版本：v313.05（Go module v1.313.5），与 310/312 世代服�
 
 - tsubasa 节点可在「添加节点」里以链接/YAML 导入；节点编辑 UI 对该类型只做 YAML 文本编辑。
 - `transport` 仅 UDP；Android 防回环靠 VpnService.protect 透传到每条 path 的 UDP socket。
-- 本 Release 只提供 Android arm64 APK（自签名，包名 `com.nep.bettbox.tsubasa`，与官方版共存）。
+- Release 提供 Android arm64 APK（自签名，包名 `com.nep.bettbox.tsubasa`，与官方版共存）与 Windows amd64 安装包/便携版。
 - App 内更新检查已指向本 fork，不会再被官方包覆盖。
 - 代理组健康检查刚启动时首拨偶发超时是 mihomo 组初始竞态，健康检查判死坏节点后自动收敛。

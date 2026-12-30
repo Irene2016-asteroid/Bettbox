@@ -250,12 +250,19 @@ class CommonCard extends StatelessWidget {
         strokeAlign: BorderSide.strokeAlignInside,
       );
     }
-    if (!isSelected && WallpaperScope.translucencyOf(context) != null) {
+    final isLight = colorScheme.brightness == Brightness.light;
+    final hasWallpaper = WallpaperScope.translucencyOf(context) != null;
+    if (!isSelected && hasWallpaper) {
       return WallpaperScope.borderSideOf(colorScheme);
     }
-    final isLight = colorScheme.brightness == Brightness.light;
-    if (elevated && !isSelected && !subtle && _allowsShadows(isLight)) {
-      return BorderSide.none;
+    if (!isSelected) {
+      return BorderSide(
+        color: isLight
+            ? Colors.white.withValues(alpha: 0.88)
+            : Colors.white.withValues(alpha: 0.14),
+        width: 0.85,
+        strokeAlign: BorderSide.strokeAlignInside,
+      );
     }
     final alpha = isSelected
         ? 1.0
@@ -275,21 +282,25 @@ class CommonCard extends StatelessWidget {
 
   Color getBackgroundColor(BuildContext context, Set<WidgetState> states) {
     final colorScheme = context.colorScheme;
+    final isLight = colorScheme.brightness == Brightness.light;
+    final opacity = WallpaperScope.translucencyOf(context);
+    final glassBase = opacity == null
+        ? (isLight
+              ? Colors.white.withValues(alpha: 0.72)
+              : const Color(0xFF1A2230).withValues(alpha: 0.62))
+        : colorScheme.cardColor;
     final base = isSelected
         ? Color.alphaBlend(
-            colorScheme.primary.withValues(
-              alpha: colorScheme.brightness == Brightness.light ? 0.125 : 0.16,
-            ),
-            colorScheme.cardColor,
+            colorScheme.primary.withValues(alpha: isLight ? 0.14 : 0.20),
+            glassBase,
           )
-        : colorScheme.cardColor;
+        : glassBase;
     final tint = states.contains(WidgetState.pressed)
         ? 0.07
         : (states.contains(WidgetState.hovered) ? 0.03 : 0.0);
     final color = tint == 0
         ? base
         : Color.alphaBlend(colorScheme.primary.withValues(alpha: tint), base);
-    final opacity = WallpaperScope.translucencyOf(context);
     if (opacity == null) return color;
     return color.withValues(alpha: opacity);
   }

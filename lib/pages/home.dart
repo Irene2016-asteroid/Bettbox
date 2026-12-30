@@ -164,31 +164,31 @@ class _HomePageState extends State<HomePage> {
               child: bottomNavigationBar,
             );
             bodyWidget = WallpaperBackdrop(
-              child: Stack(
-                children: [
-                  Positioned.fill(child: RepaintBoundary(child: pageContent)),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: Listener(
-                      behavior: HitTestBehavior.opaque,
-                      child: RepaintBoundary(
-                        child: WallpaperGate(
-                          isEnabled: isTabShown,
-                          child: navBar,
+              child: _LiquidGlassAmbientBackdrop(
+                child: Stack(
+                  children: [
+                    Positioned.fill(child: RepaintBoundary(child: pageContent)),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Listener(
+                        behavior: HitTestBehavior.opaque,
+                        child: RepaintBoundary(
+                          child: WallpaperGate(
+                            isEnabled: isTabShown,
+                            child: navBar,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             );
           }
           return Material(
-            color: isMobile
-                ? context.colorScheme.pageColor
-                : Colors.transparent,
+            color: Colors.transparent,
             child: bodyWidget,
           );
         },
@@ -661,5 +661,71 @@ class HomeBackScope extends ConsumerWidget {
       );
     }
     return child;
+  }
+}
+
+class _LiquidGlassAmbientBackdrop extends ConsumerWidget {
+  final Widget child;
+
+  const _LiquidGlassAmbientBackdrop({required this.child});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasWallpaper = ref.watch(wallpaperProvider) != null;
+    if (hasWallpaper) return child;
+    final isLight = context.colorScheme.brightness == Brightness.light;
+    final base = isLight ? const Color(0xFFF2F6FC) : const Color(0xFF0B111A);
+    final glowA = isLight
+        ? const Color(0xFFC9E1FF).withValues(alpha: 0.62)
+        : const Color(0xFF163D5E).withValues(alpha: 0.68);
+    final glowB = isLight
+        ? const Color(0xFFDDD3FF).withValues(alpha: 0.48)
+        : const Color(0xFF2B2252).withValues(alpha: 0.56);
+    final glowC = isLight
+        ? const Color(0xFFCCF0EA).withValues(alpha: 0.44)
+        : const Color(0xFF123F46).withValues(alpha: 0.45);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: base),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.85, -0.78),
+                      radius: 1.15,
+                      colors: [glowA, base.withValues(alpha: 0)],
+                    ),
+                  ),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.9, -0.35),
+                      radius: 1.1,
+                      colors: [glowB, base.withValues(alpha: 0)],
+                    ),
+                  ),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.35, 0.92),
+                      radius: 1.25,
+                      colors: [glowC, base.withValues(alpha: 0)],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
   }
 }

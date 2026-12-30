@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 env:
   # Fork versioning: v1.20.7-tsubasa.N is a stable release; only -pre/-test tags are not.
@@ -31,10 +32,6 @@ jobs:
           - platform: android
             os: ubuntu-24.04
             arch: arm64
-          - platform: windows
-            os: windows-2022
-            arch: amd64
-            sign: true
     steps:
       - name: Checkout
         uses: actions/checkout@v6
